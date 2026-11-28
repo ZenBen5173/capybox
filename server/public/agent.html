@@ -58,6 +58,8 @@ function onStream(_uid, data) {
     if (!msg.text) return;
     const isAgent = String(msg.object || '').includes('assistant') || msg.stream_id === 0 || String(msg.user_id) === String(window.AGENT_UID);
     add(isAgent ? 'agent' : 'user', msg.text, `${isAgent ? 'a' : 'u'}-${msg.turn_id ?? id}`);
+    // log what the voice really says, so repeats can be checked in the server log
+    if (isAgent && (msg.final === true || msg.turn_status === 1)) fetch('/api/agent-heard', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: msg.text }) }).catch(() => {});
     // forward what the rider said, so "yes" / "no" moves the box along (the server ignores it otherwise)
     const spokenByRider = String(msg.object || '').startsWith('user') || (!isAgent && !msg.object);
     if (spokenByRider && msg.final !== false) {
@@ -69,8 +71,9 @@ function onStream(_uid, data) {
 // Send the agent's voice to the speaker on the box. The laptop stays silent while that works,
 // and the mic is muted while the box talks so it never hears (and answers) itself.
 let listening = false; // true only while the box has asked a question
+let boardOnline = true;
 setInterval(async () => {
-  try { listening = !!(await (await fetch('/api/status')).json()).listening; } catch { listening = false; }
+  try { const st = await (await fetch('/api/status')).json(); listening = !!st.listening; boardOnline = !!st.deviceOnline; } catch { listening = false; }
   if (!listening) mic?.setVolume(0);
 }, 400);
 let relay = null, outbox = [], sending = false, boardOk = false, soundAt = 0, heardAt = 0, loudest = 0, frames = 0;
@@ -105,7 +108,7 @@ function toBoard(track) {
     if (now - soundAt < 500) { outbox.push(pcm); flush(); }
   };
   fetch('/api/speaker', { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: new Int16Array(160) });
-  const level = setInterval(() => { if (relay.state === 'closed') return clearInterval(level); track.setVolume(boardOk ? 0 : 100); }, 500);
+  const level = setInterval(() => { if (relay.state === 'closed') return clearInterval(level); track.setVolume(boardOk || boardOnline ? 0 : 100); }, 500);
 }
 async function flush() {
   if (sending) return;

@@ -112,6 +112,7 @@ app.post("/api/voice-alive", wrap((req) => {
   const line = `live=${req.body?.live} ${req.body?.status ?? ""}`;
   if (line !== lastAlive) console.log("[voice-page]", (lastAlive = line));
 }));
+app.post("/api/agent-heard", wrap((req) => { console.log("[voice said]", JSON.stringify(String(req.body?.text ?? "").slice(0, 160))); }));
 let lastRelay = "";
 app.post("/api/relay-state", wrap((req) => {
   voiceHeartbeat();
