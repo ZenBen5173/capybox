@@ -33,5 +33,12 @@ The laptop server polls the board; the board never calls the server (keeps firmw
   "color": "#22c55e",                    // accent/background tint for the screen, optional
   "led": "#00ff00" | "off" | "flash_red" | "auto", // Interaction module WS2812 LEDs
   "brightness": 0-100,                   // optional; screen/LED brightness ("auto" = from light sensor)
-  "vibrate_ms": 0                        // pulse the vibration motor, optional
+  "vibrate_ms": 0,                       // pulse the vibration motor, optional
+  "face": "idle" | "hungry" | "chew" | "happy" | "angry" | "love" // "Parcel Muncher" face, optional
 }
+
+`face` defaults from `screen` when absent: idle/locked → idle; wake/scan/drop/confirm → hungry;
+done → chew for 2 s then happy; mismatch/alarm → angry (red background unless `color` given);
+unlocked/welcome → love. Unknown or missing both → face unchanged.
+Title/subtitle are drawn under the face. Omitting `subtitle` while sending `title` clears it.
+`flash_red` LEDs stop at the next /ui that has no `led` field.

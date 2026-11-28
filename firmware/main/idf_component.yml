@@ -1,0 +1,15 @@
+dependencies:
+  idf:
+    version: ">=6.2"
+
+  # Paths are relative to this file: Desktop/smart-parcel-box/firmware/main
+  esp-mosaico-bsp:
+    path: ../../../esp-mosaico-vibe/submodule/esp-mosaico-bsp/components/esp-mosaico-bsp
+
+  mosaico_module_interact:
+    path: ../../../esp-mosaico-vibe/submodule/esp-mosaico-bsp/components/mosaico_module_interact
+
+  mosaico_module_camera:
+    path: ../../../esp-mosaico-vibe/submodule/esp-mosaico-bsp/components/mosaico_module_camera
+
+  espressif/mdns: "*"

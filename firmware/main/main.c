@@ -1,0 +1,869 @@
+/*
+ * Smart Parcel Box firmware (ESP-Mosaico, ESP32-S31).
+ * Wi-Fi STA + mDNS "parcelbox" + HTTP API (see docs/DEVICE_API.md).
+ * Based on BSP examples: interaction_board_demo, wifi_http_cam, imu_gesture.
+ */
+
+#include <ctype.h>
+#include <math.h>
+#include <stdatomic.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "bsp/esp_mosaico.h"
+#include "driver/jpeg_encode.h"
+#include "esp_check.h"
+#include "esp_event.h"
+#include "esp_http_server.h"
+#include "esp_log.h"
+#include "esp_netif.h"
+#include "esp_timer.h"
+#include "esp_wifi.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
+#include "freertos/task.h"
+#include "linux/videodev2.h"
+#include "mdns.h"
+#include "mosaico_module_camera.h"
+#include "mosaico_module_interact.h"
+#include "nvs_flash.h"
+#include "face.h"
+
+static const char *TAG = "parcel_box";
+
+#define JPEG_QUALITY     80
+#define JPEG_TIMEOUT_MS  1000
+#define SHAKE_DELTA_G    1.6f
+#define IMU_PERIOD_MS    40
+
+/* ---------------- shared state ---------------- */
+
+typedef enum { LED_MODE_OFF = 0, LED_MODE_COLOR, LED_MODE_FLASH_RED, LED_MODE_AUTO } led_mode_t;
+
+typedef struct {
+    /* interaction */
+    bool interaction;
+    bool pir;
+    bool left;
+    bool right;
+    int light;
+    int light_raw;
+    /* imu */
+    bool imu_ok;
+    float tilt_deg;
+    bool shake_latched;
+    uint32_t shake_count;
+    /* ai button */
+    bool ai;
+    uint32_t ai_presses;
+    /* camera */
+    bool camera;
+    /* leds requested by /ui */
+    led_mode_t led_mode;
+    uint8_t led_r, led_g, led_b;
+    int brightness; /* 0-100, -1 = auto */
+    char ip[20];
+} app_state_t;
+
+static app_state_t s_st = {.led_mode = LED_MODE_AUTO, .brightness = -1, .ip = "no wifi"};
+static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
+#define ST_LOCK()   portENTER_CRITICAL(&s_lock)
+#define ST_UNLOCK() portEXIT_CRITICAL(&s_lock)
+
+static atomic_bool s_calibrate_req;
+static atomic_bool s_led_dirty;
+
+/* ---------------- UI ---------------- */
+
+static lv_obj_t *s_title;
+static lv_obj_t *s_subtitle;
+static lv_obj_t *s_status;
+
+static void ui_create(void)
+{
+    lv_obj_t *scr = lv_screen_active();
+    lv_obj_remove_flag(scr, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_style_bg_color(scr, lv_color_hex(0x0F172A), 0);
+    lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, 0);
+    face_create(scr);
+
+    s_title = lv_label_create(scr);
+    lv_obj_set_width(s_title, 420);
+    lv_label_set_long_mode(s_title, LV_LABEL_LONG_WRAP);
+    lv_obj_set_style_text_align(s_title, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_text_font(s_title, &lv_font_montserrat_28, 0);
+    lv_obj_set_style_text_color(s_title, lv_color_hex(0xFFFFFF), 0);
+    lv_label_set_text(s_title, "Parcel Box");
+    lv_obj_align(s_title, LV_ALIGN_TOP_MID, 0, 302);
+
+    s_subtitle = lv_label_create(scr);
+    lv_obj_set_width(s_subtitle, 420);
+    lv_label_set_long_mode(s_subtitle, LV_LABEL_LONG_WRAP);
+    lv_obj_set_style_text_align(s_subtitle, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_text_font(s_subtitle, &lv_font_montserrat_20, 0);
+    lv_obj_set_style_text_color(s_subtitle, lv_color_hex(0xFFFFFF), 0);
+    lv_label_set_text(s_subtitle, "Connecting Wi-Fi...");
+    lv_obj_align_to(s_subtitle, s_title, LV_ALIGN_OUT_BOTTOM_MID, 0, 8);
+
+    s_status = lv_label_create(scr);
+    lv_obj_set_width(s_status, 440);
+    lv_obj_set_style_text_align(s_status, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_text_font(s_status, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_color(s_status, lv_color_hex(0xFFFFFF), 0);
+    lv_obj_set_style_text_opa(s_status, LV_OPA_80, 0);
+    lv_label_set_text(s_status, "");
+    lv_obj_align(s_status, LV_ALIGN_BOTTOM_MID, 0, -14);
+}
+
+/* Caller must hold display lock. */
+static void ui_set(const char *title, const char *subtitle, const uint32_t *color)
+{
+    if (title) {
+        lv_label_set_text(s_title, title);
+    }
+    if (subtitle) {
+        lv_label_set_text(s_subtitle, subtitle);
+    }
+    if (color) {
+        lv_obj_set_style_bg_color(lv_screen_active(), lv_color_hex(*color), 0);
+    }
+    lv_obj_align(s_title, LV_ALIGN_TOP_MID, 0, 302);
+    lv_obj_align_to(s_subtitle, s_title, LV_ALIGN_OUT_BOTTOM_MID, 0, 8);
+}
+
+static void status_task(void *arg)
+{
+    (void)arg;
+    char buf[96];
+    while (true) {
+        app_state_t st;
+        ST_LOCK();
+        st = s_st;
+        ST_UNLOCK();
+        if (st.interaction) {
+            snprintf(buf, sizeof(buf), "%s  |  PIR %s  |  light %d%%", st.ip, st.pir ? "ON" : "off", st.light);
+        } else {
+            snprintf(buf, sizeof(buf), "%s  |  no interaction module", st.ip);
+        }
+        if (bsp_display_lock(200)) {
+            lv_label_set_text(s_status, buf);
+            bsp_display_unlock();
+        }
+        vTaskDelay(pdMS_TO_TICKS(500));
+    }
+}
+
+/* ---------------- Wi-Fi STA + mDNS ---------------- */
+
+static void wifi_event_handler(void *arg, esp_event_base_t base, int32_t id, void *data)
+{
+    (void)arg;
+    if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) {
+        esp_wifi_connect();
+    } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
+        ST_LOCK();
+        strcpy(s_st.ip, "no wifi");
+        ST_UNLOCK();
+        ESP_LOGW(TAG, "Wi-Fi disconnected, retrying");
+        esp_wifi_connect();
+    } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
+        const ip_event_got_ip_t *ev = (const ip_event_got_ip_t *)data;
+        char ip[20];
+        snprintf(ip, sizeof(ip), IPSTR, IP2STR(&ev->ip_info.ip));
+        ST_LOCK();
+        strcpy(s_st.ip, ip);
+        ST_UNLOCK();
+        ESP_LOGI(TAG, "Got IP: %s  (http://parcelbox.local/)", ip);
+    }
+}
+
+static esp_err_t wifi_sta_start(void)
+{
+    ESP_RETURN_ON_ERROR(esp_netif_init(), TAG, "netif");
+    ESP_RETURN_ON_ERROR(esp_event_loop_create_default(), TAG, "event loop");
+    esp_netif_t *netif = esp_netif_create_default_wifi_sta();
+    esp_netif_set_hostname(netif, "parcelbox");
+
+    wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
+    ESP_RETURN_ON_ERROR(esp_wifi_init(&cfg), TAG, "wifi init");
+    ESP_RETURN_ON_ERROR(esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, wifi_event_handler, NULL), TAG, "evt");
+    ESP_RETURN_ON_ERROR(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, wifi_event_handler, NULL), TAG, "evt");
+
+    wifi_config_t wc = {0};
+    strncpy((char *)wc.sta.ssid, CONFIG_PARCEL_WIFI_SSID, sizeof(wc.sta.ssid));
+    strncpy((char *)wc.sta.password, CONFIG_PARCEL_WIFI_PASSWORD, sizeof(wc.sta.password));
+    wc.sta.threshold.authmode = strlen(CONFIG_PARCEL_WIFI_PASSWORD) ? WIFI_AUTH_WPA_PSK : WIFI_AUTH_OPEN;
+
+    wc.sta.sae_pwe_h2e = WPA3_SAE_PWE_BOTH; /* iPhone hotspot uses WPA3 with H2E */
+    ESP_RETURN_ON_ERROR(esp_wifi_set_mode(WIFI_MODE_STA), TAG, "mode");
+    ESP_RETURN_ON_ERROR(esp_wifi_set_config(WIFI_IF_STA, &wc), TAG, "config");
+    ESP_RETURN_ON_ERROR(esp_wifi_start(), TAG, "start");
+    esp_wifi_set_ps(WIFI_PS_NONE);
+
+    if (mdns_init() == ESP_OK) {
+        mdns_hostname_set("parcelbox");
+        mdns_instance_name_set("Smart Parcel Box");
+        mdns_service_add(NULL, "_http", "_tcp", 80, NULL, 0);
+    } else {
+        ESP_LOGW(TAG, "mDNS init failed");
+    }
+    ESP_LOGI(TAG, "Connecting to SSID '%s'", CONFIG_PARCEL_WIFI_SSID);
+    return ESP_OK;
+}
+
+/* ---------------- Camera ---------------- */
+
+static mosaico_camera_handle_t s_camera;
+static jpeg_encoder_handle_t s_jpeg_enc;
+static uint8_t *s_jpeg_buf;
+static size_t s_jpeg_cap;
+static SemaphoreHandle_t s_frame_lock;
+
+static void camera_task(void *arg)
+{
+    (void)arg;
+    mosaico_camera_config_t config = MOSAICO_CAMERA_DEFAULT_CONFIG();
+    config.pixel_format = V4L2_PIX_FMT_UYVY;
+    for (int attempt = 0;; attempt++) {
+        esp_err_t ret = mosaico_camera_new(&config, &s_camera);
+        if (ret == ESP_OK) {
+            ret = mosaico_camera_open(s_camera);
+        }
+        if (ret == ESP_OK) {
+            ret = mosaico_camera_start_stream(s_camera);
+        }
+        if (ret == ESP_OK) {
+            break;
+        }
+        if (s_camera) {
+            if (mosaico_camera_del(s_camera) == ESP_OK) {
+                s_camera = NULL;
+            } else {
+                ESP_LOGE(TAG, "Camera cleanup failed; giving up");
+                vTaskDelete(NULL);
+            }
+        }
+        if (attempt % 10 == 0) {
+            ESP_LOGW(TAG, "Camera not ready: %s (retrying)", esp_err_to_name(ret));
+        }
+        vTaskDelay(pdMS_TO_TICKS(1000));
+    }
+
+    mosaico_camera_info_t info = {0};
+    const jpeg_encode_memory_alloc_cfg_t mem = {.buffer_direction = JPEG_ENC_ALLOC_OUTPUT_BUFFER};
+    const jpeg_encode_engine_cfg_t eng = {.timeout_ms = JPEG_TIMEOUT_MS};
+    if (mosaico_camera_get_info(s_camera, &info) != ESP_OK ||
+        !(s_jpeg_buf = jpeg_alloc_encoder_mem(info.frame_buffer_size, &mem, &s_jpeg_cap)) ||
+        jpeg_new_encoder_engine(&eng, &s_jpeg_enc) != ESP_OK) {
+        ESP_LOGE(TAG, "JPEG encoder init failed");
+        vTaskDelete(NULL);
+    }
+    ST_LOCK();
+    s_st.camera = true;
+    ST_UNLOCK();
+    ESP_LOGI(TAG, "Camera ready");
+    vTaskDelete(NULL);
+}
+
+static esp_err_t capture_jpeg(size_t *jpeg_size)
+{
+    mosaico_camera_frame_t frame = {0};
+    ESP_RETURN_ON_ERROR(mosaico_camera_get_frame(s_camera, &frame), TAG, "get frame");
+    esp_err_t err = ESP_ERR_NOT_SUPPORTED;
+    uint32_t encoded = 0;
+    if (frame.pixel_format == V4L2_PIX_FMT_UYVY && frame.size) {
+        const jpeg_encode_cfg_t cfg = {
+            .height = frame.height,
+            .width = frame.width,
+            .src_type = JPEG_ENCODE_IN_FORMAT_YUV422,
+            .sub_sample = JPEG_DOWN_SAMPLING_YUV422,
+            .image_quality = JPEG_QUALITY,
+        };
+        err = jpeg_encoder_process(s_jpeg_enc, &cfg, frame.data, frame.size, s_jpeg_buf, s_jpeg_cap, &encoded);
+    }
+    const esp_err_t rerr = mosaico_camera_return_frame(s_camera, &frame);
+    ESP_RETURN_ON_ERROR(err, TAG, "JPEG encode");
+    ESP_RETURN_ON_ERROR(rerr, TAG, "return frame");
+    *jpeg_size = encoded;
+    return ESP_OK;
+}
+
+/* ---------------- Interaction module task ---------------- */
+
+static void led_apply(mosaico_interact_handle_t h, bool flash_on)
+{
+    app_state_t st;
+    ST_LOCK();
+    st = s_st;
+    ST_UNLOCK();
+    mosaico_interact_rgb_t c = {0};
+    switch (st.led_mode) {
+    case LED_MODE_COLOR: {
+        int b = st.brightness < 0 ? 100 : st.brightness;
+        c.r = st.led_r * b / 100;
+        c.g = st.led_g * b / 100;
+        c.b = st.led_b * b / 100;
+        break;
+    }
+    case LED_MODE_FLASH_RED:
+        c.r = flash_on ? 255 : 0;
+        break;
+    case LED_MODE_AUTO: {
+        /* brightness given -> use it; else darker room = brighter LEDs */
+        int b = st.brightness >= 0 ? st.brightness : (100 - st.light);
+        if (b < 10) {
+            b = 10;
+        }
+        c.r = c.g = c.b = 255 * b / 100;
+        break;
+    }
+    default:
+        break;
+    }
+    esp_err_t ret = mosaico_interact_led_fill(h, c);
+    if (ret != ESP_OK) {
+        ESP_LOGW(TAG, "LED update failed: %s", esp_err_to_name(ret));
+    }
+}
+
+static void interact_task(void *arg)
+{
+    (void)arg;
+    mosaico_interact_handle_t h = NULL;
+    mosaico_interact_config_t config = MOSAICO_INTERACT_DEFAULT_CONFIG();
+    config.led_brightness = 255; /* scaling done in led_apply */
+    mosaico_interact_info_t info = {0};
+    uint32_t tick = 0;
+    bool flash_on = false;
+    int last_auto_light = -100;
+
+    while (true) {
+        if (!h) {
+            esp_err_t ret = mosaico_interact_open(&config, &h);
+            if (ret != ESP_OK) {
+                if (h) {
+                    mosaico_interact_close(h);
+                    h = NULL;
+                }
+                vTaskDelay(pdMS_TO_TICKS(1000));
+                continue;
+            }
+            if (mosaico_interact_get_info(h, &info) != ESP_OK) {
+                mosaico_interact_close(h);
+                h = NULL;
+                continue;
+            }
+            ESP_LOGI(TAG, "Interaction module on slot %s", mosaico_module_mgr_slot_to_name(info.slot));
+            ST_LOCK();
+            s_st.interaction = true;
+            ST_UNLOCK();
+            atomic_store(&s_led_dirty, true);
+        }
+
+        if ((tick % 10) == 0) {
+            mosaico_module_mgr_info_t module;
+            if (mosaico_module_mgr_get_info(info.slot, &module) == ESP_OK &&
+                module.presence == MOSAICO_MODULE_PRESENCE_ABSENT) {
+                if (mosaico_interact_close(h) == ESP_OK) {
+                    h = NULL;
+                    ST_LOCK();
+                    s_st.interaction = false;
+                    s_st.pir = s_st.left = s_st.right = false;
+                    ST_UNLOCK();
+                    ESP_LOGW(TAG, "Interaction module removed");
+                    continue;
+                }
+            }
+        }
+
+        /* inputs every 100 ms */
+        if ((tick % 2) == 0) {
+            mosaico_interact_inputs_t in;
+            if (mosaico_interact_read_inputs(h, &in) == ESP_OK) {
+                ST_LOCK();
+                s_st.pir = in.motion_detected;
+                s_st.left = in.left_pressed;
+                s_st.right = in.right_pressed;
+                s_st.light = in.light_level;
+                s_st.light_raw = in.light_raw;
+                ST_UNLOCK();
+            }
+        }
+
+        /* LEDs */
+        ST_LOCK();
+        led_mode_t mode = s_st.led_mode;
+        int light = s_st.light;
+        ST_UNLOCK();
+        bool dirty = atomic_exchange(&s_led_dirty, false);
+        if (mode == LED_MODE_FLASH_RED) {
+            /* 50 ms loop, toggle every 125 ms ~ 4 Hz blink */
+            if ((tick % 5) == 0 || dirty) {
+                flash_on = !flash_on;
+                led_apply(h, flash_on);
+            }
+        } else if (dirty || (mode == LED_MODE_AUTO && abs(light - last_auto_light) >= 5)) {
+            last_auto_light = light;
+            led_apply(h, flash_on);
+        }
+
+        tick++;
+        vTaskDelay(pdMS_TO_TICKS(50));
+    }
+}
+
+/* ---------------- IMU task ---------------- */
+
+static void imu_task(void *arg)
+{
+    (void)arg;
+    const bsp_imu_config_t config = BSP_IMU_CONFIG_DEFAULT();
+    if (bsp_imu_init() != ESP_OK || bsp_imu_start(&config) != ESP_OK) {
+        ESP_LOGE(TAG, "IMU init failed");
+        vTaskDelete(NULL);
+    }
+    vTaskDelay(pdMS_TO_TICKS(100));
+
+    float fx = 0, fy = 0, fz = 1; /* low-pass filtered gravity */
+    float rx = 0, ry = 0, rz = 1; /* reference ("closed") */
+    float prev_mag = 1.0f;
+    bool have_ref = false;
+    int64_t shake_cool_until = 0;
+    int samples = 0;
+
+    ST_LOCK();
+    s_st.imu_ok = true;
+    ST_UNLOCK();
+
+    TickType_t last_wake = xTaskGetTickCount();
+    while (true) {
+        float ax, ay, az;
+        if (bsp_imu_get_accel(&ax, &ay, &az) == ESP_OK) {
+            const float mag = sqrtf(ax * ax + ay * ay + az * az);
+            const int64_t now = esp_timer_get_time();
+            if ((fabsf(mag - prev_mag) >= SHAKE_DELTA_G || mag >= 1.0f + SHAKE_DELTA_G) && now >= shake_cool_until) {
+                ST_LOCK();
+                s_st.shake_latched = true;
+                s_st.shake_count++;
+                ST_UNLOCK();
+                shake_cool_until = now + 600000;
+                ESP_LOGI(TAG, "Shake! |a|=%.2f", mag);
+            }
+            prev_mag = mag;
+
+            if (samples == 0) {
+                fx = ax, fy = ay, fz = az;
+            } else {
+                const float k = 0.2f;
+                fx += k * (ax - fx);
+                fy += k * (ay - fy);
+                fz += k * (az - fz);
+            }
+            samples++;
+
+            /* capture reference after ~0.5 s at boot, or on /calibrate */
+            if ((!have_ref && samples >= 12) || atomic_exchange(&s_calibrate_req, false)) {
+                rx = fx, ry = fy, rz = fz;
+                have_ref = true;
+                ESP_LOGI(TAG, "IMU reference set: %.2f %.2f %.2f", rx, ry, rz);
+            }
+
+            if (have_ref) {
+                const float nf = sqrtf(fx * fx + fy * fy + fz * fz);
+                const float nr = sqrtf(rx * rx + ry * ry + rz * rz);
+                float tilt = 0;
+                if (nf > 0.1f && nr > 0.1f) {
+                    float c = (fx * rx + fy * ry + fz * rz) / (nf * nr);
+                    c = c > 1.0f ? 1.0f : (c < -1.0f ? -1.0f : c);
+                    tilt = acosf(c) * 180.0f / (float)M_PI;
+                }
+                ST_LOCK();
+                s_st.tilt_deg = tilt;
+                ST_UNLOCK();
+            }
+        }
+        xTaskDelayUntil(&last_wake, pdMS_TO_TICKS(IMU_PERIOD_MS));
+    }
+}
+
+/* ---------------- AI button ---------------- */
+
+static button_handle_t s_ai_btn;
+
+static void ai_btn_cb(void *handle, void *user)
+{
+    (void)handle;
+    (void)user;
+    ST_LOCK();
+    s_st.ai_presses++;
+    ST_UNLOCK();
+}
+
+static void ai_button_init(void)
+{
+    button_handle_t btns[BSP_BUTTON_NUM] = {0};
+    int cnt = 0;
+    if (bsp_iot_button_create(btns, &cnt, BSP_BUTTON_NUM) != ESP_OK || cnt < 1) {
+        ESP_LOGW(TAG, "AI button unavailable");
+        return;
+    }
+    s_ai_btn = btns[BSP_BUTTON_AI];
+    iot_button_register_cb(s_ai_btn, BUTTON_PRESS_DOWN, NULL, ai_btn_cb, NULL);
+}
+
+/* ---------------- vibration ---------------- */
+
+static atomic_int s_vibrate_ms;
+
+static void motor_task(void *arg)
+{
+    (void)arg;
+    bool ok = bsp_motor_init() == ESP_OK;
+    if (!ok) {
+        ESP_LOGW(TAG, "Motor unavailable");
+    }
+    while (true) {
+        int ms = atomic_exchange(&s_vibrate_ms, 0);
+        if (ms > 0 && ok) {
+            if (ms > 3000) {
+                ms = 3000;
+            }
+            bsp_motor_set(true);
+            vTaskDelay(pdMS_TO_TICKS(ms));
+            bsp_motor_set(false);
+        }
+        vTaskDelay(pdMS_TO_TICKS(20));
+    }
+}
+
+/* ---------------- tiny flat-JSON helpers ---------------- */
+
+/* Find "key": and return pointer to the value start, or NULL. */
+static const char *json_find(const char *json, const char *key)
+{
+    char pat[40];
+    snprintf(pat, sizeof(pat), "\"%s\"", key);
+    const char *p = strstr(json, pat);
+    while (p) {
+        const char *q = p + strlen(pat);
+        while (isspace((unsigned char)*q)) {
+            q++;
+        }
+        if (*q == ':') {
+            q++;
+            while (isspace((unsigned char)*q)) {
+                q++;
+            }
+            return q;
+        }
+        p = strstr(p + 1, pat);
+    }
+    return NULL;
+}
+
+static bool json_get_str(const char *json, const char *key, char *out, size_t out_len)
+{
+    const char *p = json_find(json, key);
+    if (!p || *p != '"') {
+        return false;
+    }
+    p++;
+    size_t n = 0;
+    while (*p && *p != '"' && n + 1 < out_len) {
+        if (*p == '\\' && p[1]) {
+            p++;
+            char c = *p;
+            out[n++] = (c == 'n') ? '\n' : c;
+            p++;
+            continue;
+        }
+        out[n++] = *p++;
+    }
+    out[n] = 0;
+    return true;
+}
+
+static bool json_get_int(const char *json, const char *key, int *out)
+{
+    const char *p = json_find(json, key);
+    if (!p || !(isdigit((unsigned char)*p) || *p == '-')) {
+        return false;
+    }
+    *out = (int)strtol(p, NULL, 10);
+    return true;
+}
+
+static bool parse_hex_color(const char *s, uint32_t *out)
+{
+    if (s[0] == '#') {
+        s++;
+    }
+    if (strlen(s) != 6) {
+        return false;
+    }
+    char *end;
+    unsigned long v = strtoul(s, &end, 16);
+    if (*end) {
+        return false;
+    }
+    *out = (uint32_t)v;
+    return true;
+}
+
+/* ---------------- HTTP ---------------- */
+
+static void cors(httpd_req_t *req)
+{
+    httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
+    httpd_resp_set_hdr(req, "Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+    httpd_resp_set_hdr(req, "Access-Control-Allow-Headers", "Content-Type");
+}
+
+static esp_err_t handle_options(httpd_req_t *req)
+{
+    cors(req);
+    httpd_resp_set_status(req, "204 No Content");
+    return httpd_resp_send(req, NULL, 0);
+}
+
+static esp_err_t handle_state(httpd_req_t *req)
+{
+    app_state_t st;
+    ST_LOCK();
+    st = s_st;
+    s_st.shake_latched = false; /* latched since last read */
+    ST_UNLOCK();
+    bool ai = s_ai_btn ? (iot_button_get_key_level(s_ai_btn) != 0) : false;
+
+    char buf[512];
+    snprintf(buf, sizeof(buf),
+             "{\"pir\":%s,\"light\":%d,\"light_raw\":%d,\"tilt_deg\":%.1f,\"flap_open\":%s,"
+             "\"shake\":%s,\"shake_count\":%lu,"
+             "\"buttons\":{\"left\":%s,\"right\":%s,\"ai\":%s},\"ai_presses\":%lu,"
+             "\"camera\":%s,\"interaction\":%s,\"imu\":%s,\"ip\":\"%s\",\"uptime_ms\":%llu}",
+             st.pir ? "true" : "false", st.light, st.light_raw, st.tilt_deg,
+             (st.imu_ok && st.tilt_deg > CONFIG_PARCEL_FLAP_OPEN_DEG) ? "true" : "false",
+             st.shake_latched ? "true" : "false", (unsigned long)st.shake_count,
+             st.left ? "true" : "false", st.right ? "true" : "false", ai ? "true" : "false",
+             (unsigned long)st.ai_presses, st.camera ? "true" : "false", st.interaction ? "true" : "false",
+             st.imu_ok ? "true" : "false", st.ip, (unsigned long long)(esp_timer_get_time() / 1000));
+    cors(req);
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    return httpd_resp_send(req, buf, HTTPD_RESP_USE_STRLEN);
+}
+
+static esp_err_t handle_jpg(httpd_req_t *req)
+{
+    cors(req);
+    bool cam;
+    ST_LOCK();
+    cam = s_st.camera;
+    ST_UNLOCK();
+    if (!cam) {
+        httpd_resp_set_status(req, "503 Service Unavailable");
+        return httpd_resp_send(req, "camera not ready", HTTPD_RESP_USE_STRLEN);
+    }
+    if (xSemaphoreTake(s_frame_lock, pdMS_TO_TICKS(3000)) != pdTRUE) {
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "busy");
+        return ESP_FAIL;
+    }
+    size_t len = 0;
+    /* Drop one stale buffered frame so the image is fresh. */
+    capture_jpeg(&len);
+    esp_err_t err = capture_jpeg(&len);
+    if (err != ESP_OK) {
+        xSemaphoreGive(s_frame_lock);
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "capture failed");
+        return ESP_FAIL;
+    }
+    httpd_resp_set_type(req, "image/jpeg");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    err = httpd_resp_send(req, (const char *)s_jpeg_buf, len);
+    xSemaphoreGive(s_frame_lock);
+    return err;
+}
+
+static esp_err_t handle_calibrate(httpd_req_t *req)
+{
+    atomic_store(&s_calibrate_req, true);
+    cors(req);
+    httpd_resp_set_type(req, "application/json");
+    return httpd_resp_send(req, "{\"ok\":true}", HTTPD_RESP_USE_STRLEN);
+}
+
+static esp_err_t handle_ui(httpd_req_t *req)
+{
+    cors(req);
+    char body[768];
+    int total = req->content_len;
+    if (total <= 0 || total >= (int)sizeof(body)) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "bad body length");
+        return ESP_FAIL;
+    }
+    int got = 0;
+    while (got < total) {
+        int r = httpd_req_recv(req, body + got, total - got);
+        if (r == HTTPD_SOCK_ERR_TIMEOUT) {
+            continue;
+        }
+        if (r <= 0) {
+            return ESP_FAIL;
+        }
+        got += r;
+    }
+    body[got] = 0;
+
+    char title[128], subtitle[160], color[16], led[16], screen[24];
+    bool has_title = json_get_str(body, "title", title, sizeof(title));
+    bool has_sub = json_get_str(body, "subtitle", subtitle, sizeof(subtitle));
+    bool has_screen = json_get_str(body, "screen", screen, sizeof(screen));
+    uint32_t col = 0;
+    bool has_color = json_get_str(body, "color", color, sizeof(color)) && parse_hex_color(color, &col);
+    int brightness = -1, vib = 0;
+    bool has_bright = json_get_int(body, "brightness", &brightness);
+    bool has_vib = json_get_int(body, "vibrate_ms", &vib);
+
+    char face_name[16];
+    face_t face = FACE_INVALID;
+    if (json_get_str(body, "face", face_name, sizeof(face_name))) {
+        face = face_from_name(face_name);
+    }
+    if (face == FACE_INVALID && has_screen) {
+        face = face_for_screen(screen);
+    }
+    if (face == FACE_ANGRY && !has_color) {
+        col = 0x7F1D1D; /* red tint */
+        has_color = true;
+    }
+    if (has_screen) {
+        ESP_LOGI(TAG, "/ui screen=%s face=%d", screen, (int)face);
+    }
+    if (bsp_display_lock(1000)) {
+        /* subtitle omitted -> clear it, so stale text never lingers */
+        ui_set(has_title ? title : NULL, has_sub ? subtitle : (has_title ? "" : NULL), has_color ? &col : NULL);
+        face_set(face);
+        bsp_display_unlock();
+    }
+
+    if (has_bright) {
+        if (brightness < 0) {
+            brightness = 0;
+        }
+        if (brightness > 100) {
+            brightness = 100;
+        }
+        bsp_display_brightness_set(brightness < 10 ? 10 : brightness);
+    }
+
+    ST_LOCK();
+    if (has_bright) {
+        s_st.brightness = brightness;
+    }
+    if (json_get_str(body, "led", led, sizeof(led))) {
+        uint32_t lc;
+        if (strcmp(led, "off") == 0) {
+            s_st.led_mode = LED_MODE_OFF;
+        } else if (strcmp(led, "flash_red") == 0) {
+            s_st.led_mode = LED_MODE_FLASH_RED;
+        } else if (strcmp(led, "auto") == 0) {
+            s_st.led_mode = LED_MODE_AUTO;
+        } else if (parse_hex_color(led, &lc)) {
+            s_st.led_mode = LED_MODE_COLOR;
+            s_st.led_r = (lc >> 16) & 0xFF;
+            s_st.led_g = (lc >> 8) & 0xFF;
+            s_st.led_b = lc & 0xFF;
+        }
+    } else if (s_st.led_mode == LED_MODE_FLASH_RED) {
+        /* flash_red only lasts until the next /ui */
+        s_st.led_mode = LED_MODE_OFF;
+    }
+    ST_UNLOCK();
+    atomic_store(&s_led_dirty, true);
+
+    if (has_vib && vib > 0) {
+        atomic_store(&s_vibrate_ms, vib);
+    }
+
+    httpd_resp_set_type(req, "application/json");
+    return httpd_resp_send(req, "{\"ok\":true}", HTTPD_RESP_USE_STRLEN);
+}
+
+static esp_err_t http_server_start(void)
+{
+    httpd_handle_t http = NULL;
+    httpd_config_t config = HTTPD_DEFAULT_CONFIG();
+    config.lru_purge_enable = true;
+    config.max_open_sockets = 7;
+    config.stack_size = 8192;
+    config.max_uri_handlers = 12;
+    config.uri_match_fn = httpd_uri_match_wildcard;
+    ESP_RETURN_ON_ERROR(httpd_start(&http, &config), TAG, "httpd start");
+
+    const httpd_uri_t uris[] = {
+        {.uri = "/state", .method = HTTP_GET, .handler = handle_state},
+        {.uri = "/jpg", .method = HTTP_GET, .handler = handle_jpg},
+        {.uri = "/calibrate", .method = HTTP_POST, .handler = handle_calibrate},
+        {.uri = "/calibrate", .method = HTTP_GET, .handler = handle_calibrate},
+        {.uri = "/ui", .method = HTTP_POST, .handler = handle_ui},
+        {.uri = "/*", .method = HTTP_OPTIONS, .handler = handle_options},
+    };
+    for (size_t i = 0; i < sizeof(uris) / sizeof(uris[0]); i++) {
+        ESP_RETURN_ON_ERROR(httpd_register_uri_handler(http, &uris[i]), TAG, "register %s", uris[i].uri);
+    }
+    return ESP_OK;
+}
+
+/* ---------------- main ---------------- */
+
+void app_main(void)
+{
+    ESP_LOGW(TAG, "=== PARCEL BOX BOOT ===");
+    esp_err_t ret = nvs_flash_init();
+    if (ret == ESP_ERR_NVS_NO_FREE_PAGES || ret == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+        ESP_ERROR_CHECK(nvs_flash_erase());
+        ret = nvs_flash_init();
+    }
+    ESP_ERROR_CHECK(ret);
+
+    bsp_display_config_t display_config = BSP_DISPLAY_DEFAULT_CONFIG();
+    lv_display_t *display = bsp_display_start_with_config(&display_config);
+    if (display && bsp_display_lock(-1)) {
+        ui_create();
+        bsp_display_unlock();
+        xTaskCreate(status_task, "status", 4096, NULL, 3, NULL);
+    } else {
+        ESP_LOGE(TAG, "Display init failed");
+    }
+
+    s_frame_lock = xSemaphoreCreateMutex();
+    ai_button_init();
+    xTaskCreate(motor_task, "motor", 3072, NULL, 4, NULL);
+    xTaskCreate(imu_task, "imu", 4096, NULL, 5, NULL);
+    xTaskCreate(interact_task, "interact", 4096, NULL, 5, NULL);
+#ifndef PARCEL_DEBUG_NO_CAMERA
+    xTaskCreate(camera_task, "camera", 6144, NULL, 4, NULL);
+#endif
+
+    ESP_ERROR_CHECK(wifi_sta_start());
+    ESP_ERROR_CHECK(http_server_start());
+
+    /* Show IP on screen once connected. */
+    while (true) {
+        char ip[20];
+        ST_LOCK();
+        strcpy(ip, s_st.ip);
+        ST_UNLOCK();
+        if (strcmp(ip, "no wifi") != 0) {
+            char sub[64];
+            snprintf(sub, sizeof(sub), "http://%s\nparcelbox.local", ip);
+            if (display && bsp_display_lock(1000)) {
+                ui_set("Parcel Box", sub, NULL);
+                bsp_display_unlock();
+            }
+            break;
+        }
+        vTaskDelay(pdMS_TO_TICKS(250));
+    }
+}

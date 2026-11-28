@@ -1,0 +1,15 @@
+menu "Parcel Box"
+
+    config PARCEL_WIFI_SSID
+        string "Wi-Fi SSID"
+        default "CHANGE_ME"
+
+    config PARCEL_WIFI_PASSWORD
+        string "Wi-Fi password"
+        default "CHANGE_ME"
+
+    config PARCEL_FLAP_OPEN_DEG
+        int "Tilt angle (deg) treated as flap open"
+        default 25
+
+endmenu

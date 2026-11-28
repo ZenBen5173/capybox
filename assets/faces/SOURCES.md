@@ -1,16 +1,23 @@
 # Parcel Muncher face sources
 
-Character: Cookie Monster (Sesame Street), GIFs from Giphy. Hackathon demo use only.
-Originals are in `raw/` (named `<state>_<giphyId>.gif`).
+Character: capybara. The 5 capybara images were supplied by the user (webp).
+Originals are in `capy/` (`2.webp` ... `6.webp`). Hackathon demo use.
 
-| State  | Giphy title                                   | Source URL | Clip used |
-|--------|-----------------------------------------------|------------|-----------|
-| idle   | Sleepy Good Night GIF by Sesame Street        | https://i.giphy.com/media/WYsDtRDE9U0OrKZQwR/giphy.gif | full (1.6 s) |
-| hungry | Hungry Cookie Monster GIF by Sesame Street    | https://i.giphy.com/media/S2glR7YI3QG9dZdKNR/giphy.gif | 0.8 s + 2.0 s |
-| chew   | Hungry Cookie Monster GIF by Sesame Street ("COOKIE!") | https://i.giphy.com/media/ptKqEC4VYVtWhmjQIF/giphy.gif | 4.0 s + 2.0 s |
-| happy  | Sesame Street Thank You GIF ("Thank you my friend") | https://i.giphy.com/media/r0uiWgdydYbLN5x2eS/giphy.gif | full (1.0 s) |
-| angry  | Angry Cookie Monster GIF (shoves veggies away) | https://i.giphy.com/media/IBd4FBqsP2hWg/giphy.gif | 0.5 s + 2.0 s |
-| love   | Cookie Monster Love GIF by UniqueBelgium (red heart) | https://i.giphy.com/media/SaMh7k0lbS2kU8UtwJ/giphy.gif | 1.5 s + 2.0 s |
+| State  | Source        | Notes |
+|--------|---------------|-------|
+| idle   | `capy/2.webp` | eating watermelon, animated (30 frames) |
+| hungry | `capy/3.webp` | eating pizza, animated (56 frames) |
+| chew   | `capy/5.webp` | eating ramen, still image |
+| happy  | `capy/6.webp` | eating taco, animated (34 frames) |
+| angry  | `capy/4.webp` | grumpy with book, still image (book stack kept) |
+| love   | `capy/2.webp` | watermelon again + small pink hearts drawn on |
 
-Device set (`device/`): 240x240, 10 fps (idle 8 fps), <= 2 s, 48-colour palette, no dither.
-Web set (`server/public/faces/`): 320x320, 15 fps, <= 2.5 s, 128-colour palette.
+Processing: caption text cropped off the top, then background removed with
+[rembg](https://github.com/danielgatis/rembg) (`isnet-anime` model), cropped to the
+character and centred with padding. GIF transparency (1-bit; transparent index 0).
+
+Device set (`device/`): 240x240, <= 64 colours, no dither, frames thinned
+(every 2nd/3rd) to stay < 250 KB.
+Web set (`server/public/faces/`): 320x320, 256 colours, all frames, 100 ms/frame.
+
+Previous set (Cookie Monster GIFs from Giphy) was replaced.
