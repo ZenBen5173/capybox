@@ -63,7 +63,10 @@ export function parseLabel(text: string): LabelResult {
     if (j >= 0) addr.push(...lines.slice(j, j + 3).filter((l) => !STOP_KEY.test(l)));
   }
   const address = addr.length ? addr.join(", ") : null;
-  return { found: Boolean(address || recipientName), recipientName, address, courier, rawText: text };
+  // OCR turns ordinary scenes into noise, so only accept text that looks like a real address.
+  const looksReal = !!address && /\d/.test(address) &&
+    /\b(jalan|jln|lorong|taman|tmn|road|street|persiaran|petaling|selangor|kuala|ss ?\d)/i.test(address);
+  return { found: looksReal, recipientName, address, courier, rawText: text };
 }
 
 export async function readLabel(jpeg: Buffer): Promise<LabelResult> {
