@@ -43,6 +43,12 @@ app.get("/api/status", wrap(() => ({
   log: box.log.slice(0, 20),
 })));
 
+app.get("/api/camera.jpg", async (_req, res) => {
+  const jpeg = await device.getJpg();
+  if (!jpeg) return void res.status(503).end();
+  res.set("cache-control", "no-store").type("jpeg").send(jpeg);
+});
+
 app.get("/api/deliveries", wrap(() => db.deliveries));
 app.get("/api/events", wrap(() => db.events));
 

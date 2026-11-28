@@ -199,7 +199,7 @@ async function visionTick() {
     if (!jpeg) { box.lastVision = "no camera frame"; return; }
     const owner = db.household.owners.find((o) => o.faceDescriptor?.length);
     const [label, face] = await Promise.all([
-      readLabel(jpeg).catch((e) => { box.lastVision = `ocr error: ${(e as Error).message}`; return null; }),
+      readLabel(jpeg, db.household.address, config.ownerName).catch((e) => { box.lastVision = `ocr error: ${(e as Error).message}`; return null; }),
       owner ? matchFace(jpeg, owner.faceDescriptor!).catch((e) => { console.warn("[face]", (e as Error).message); return null; }) : Promise.resolve(null),
     ]);
     if (box.state !== "scan") return;
@@ -218,7 +218,10 @@ async function visionTick() {
         box.faceFails = 0;
         return void alarm("face_fail", "Face not recognised 3 times");
       }
-    } else if (label) box.lastVision = "no label yet";
+    } else if (label) {
+      const seen = (label.rawText ?? "").replace(/\s+/g, " ").trim().slice(0, 80);
+      box.lastVision = seen ? `no label yet, I can read: "${seen}"` : "no label yet, I can't read any text";
+    }
   } finally {
     visionBusy = false;
   }
@@ -264,7 +267,7 @@ function onSensors(s: DeviceState) {
   if (box.state === "wake" && !s.pir && now - box.since > 60000) toStandby();
 
   // scan timeout: nobody around for 30 s
-  if (box.state === "scan" && !s.pir && now - box.since > 30000) toStandby();
+  if (box.state === "scan" && !s.pir && now - box.since > 120000) toStandby();
 
   // flap during drop (IMU tilt)
   if (box.state === "drop") {
@@ -301,7 +304,7 @@ export function startLoops() {
     setTimeout(poll, box.deviceOnline ? 300 : 2000);
   };
   void poll();
-  setInterval(() => void visionTick(), 2000);
+  setInterval(() => void visionTick(), 600); // visionBusy stops overlap
 }
 
 /** Register the owner face from a JPEG (device snapshot or upload). Throws if no face found. */

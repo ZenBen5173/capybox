@@ -69,11 +69,34 @@ export function parseLabel(text: string): LabelResult {
   return { found: looksReal, recipientName, address, courier, rawText: text };
 }
 
-export async function readLabel(jpeg: Buffer): Promise<LabelResult> {
-  const prepped = await sharp(jpeg).greyscale().normalise().resize({ width: 1400, withoutEnlargement: false }).png().toBuffer();
+// The label may be small, upside down, mirrored or glaring (phone screen), so each
+// pass tries a different view of the picture.
+const VARIANTS = ["full", "centre", "flip180", "centre-contrast", "mirror"] as const;
+let pass = 0;
+
+async function prepare(jpeg: Buffer, v: (typeof VARIANTS)[number]): Promise<Buffer> {
+  const { width = 1280, height = 720 } = await sharp(jpeg).metadata();
+  let img = sharp(jpeg);
+  if (v.startsWith("centre"))
+    img = img.extract({ left: Math.round(width * 0.2), top: Math.round(height * 0.12), width: Math.round(width * 0.6), height: Math.round(height * 0.76) });
+  if (v === "flip180") img = img.rotate(180);
+  if (v === "mirror") img = img.flop();
+  img = img.greyscale().normalise().resize({ width: 1600 });
+  if (v === "centre-contrast") img = img.linear(1.5, -60).sharpen();
+  return img.png().toBuffer();
+}
+
+export async function readLabel(jpeg: Buffer, household?: string, ownerName?: string): Promise<LabelResult> {
+  const v = VARIANTS[pass++ % VARIANTS.length]!;
   const w = await getWorker();
-  const { data } = await w.recognize(prepped);
-  return parseLabel(data.text);
+  const { data } = await w.recognize(await prepare(jpeg, v), { rotateAuto: true });
+  const result = parseLabel(data.text);
+  // Forgiving path: our own address appears somewhere in the text, even if the layout was misread.
+  if (household && addressMatches(data.text, household)) {
+    const named = ownerName && data.text.toLowerCase().includes(ownerName.toLowerCase());
+    return { ...result, found: true, address: household, recipientName: named ? ownerName : result.recipientName };
+  }
+  return result;
 }
 
 // ---------------- address match ----------------

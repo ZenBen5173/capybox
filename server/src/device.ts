@@ -34,7 +34,18 @@ export async function getState(): Promise<DeviceState> {
   return (await r.json()) as DeviceState;
 }
 
-export async function getJpg(): Promise<Buffer | null> {
+// One camera, several consumers (live view + OCR + photos): share requests and frames.
+let frame: { at: number; jpeg: Buffer } | null = null;
+let inflight: Promise<Buffer | null> | null = null;
+
+export function getJpg(): Promise<Buffer | null> {
+  if (frame && Date.now() - frame.at < 300) return Promise.resolve(frame.jpeg);
+  return (inflight ??= fetchJpg()
+    .then((jpeg) => { if (jpeg) frame = { at: Date.now(), jpeg }; return jpeg; })
+    .finally(() => { inflight = null; }));
+}
+
+async function fetchJpg(): Promise<Buffer | null> {
   try {
     const r = await fetch(url("/jpg"), { signal: AbortSignal.timeout(4000) });
     if (!r.ok) return null;

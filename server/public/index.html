@@ -77,12 +77,22 @@
 </header>
 <main>
   <section class="card">
+    <h2>Camera (live)</h2>
+    <div style="position:relative">
+      <img id="cam" alt="camera view" style="width:100%;border-radius:12px;background:#000;display:block;aspect-ratio:16/9">
+      <div style="position:absolute;inset:12% 20%;border:3px dashed #22c55e;border-radius:10px;pointer-events:none"></div>
+    </div>
+    <div class="meta" style="margin-top:8px">Fill the green box with the label.</div>
+    <div class="meta" id="seeing" style="margin-top:4px;font-weight:700"></div>
+    <button class="big" style="width:100%;margin-top:10px;background:#2563eb;color:#fff;border-color:#2563eb" onclick="act('/api/scan','Scanning')">📷 Start scanning</button>
+  </section>
+
+  <section class="card">
     <h2>Box</h2>
     <div class="state" id="state">…</div>
     <div class="meta" id="addr"></div>
     <div class="screen" id="screen"><b>—</b><small></small></div>
     <div class="row">
-      <button class="big" style="flex-basis:100%;background:#2563eb;color:#fff;border-color:#2563eb" onclick="act('/api/scan','Scanning')">📷 Scan label</button>
       <button class="big unlock" onclick="act('/api/unlock','Unlocked')">Unlock</button>
       <button class="big lock" onclick="act('/api/lock','Locked')">Lock</button>
     </div>
@@ -168,6 +178,7 @@ async function refresh() {
     $('state').textContent = st.state;
     $('state').style.color = { alarm: 'var(--red)', unlocked: 'var(--green)', done: 'var(--green)', mismatch: 'var(--amber)' }[st.state] || '';
     $('addr').textContent = st.household.address;
+    $('seeing').textContent = st.state === 'scan' ? '🔎 Scanning… ' + (st.lastVision || '') : st.lastVision || '';
     const ui = st.lastUi || {};
     $('screen').style.background = ui.color || '#1f2937';
     const face = ['idle','hungry','chew','happy','angry','love'].includes(ui.face) ? ui.face : 'idle';
@@ -198,6 +209,14 @@ async function refresh() {
   } catch (e) { pill($('dev'), false, 'server offline'); }
 }
 refresh(); setInterval(refresh, 1000);
+
+// live camera: load the next frame only after the previous one arrives
+(function cam() {
+  const next = new Image();
+  next.onload = () => { document.getElementById('cam').src = next.src; setTimeout(cam, 350); };
+  next.onerror = () => setTimeout(cam, 1500);
+  next.src = '/api/camera.jpg?t=' + Date.now();
+})();
 </script>
 </body>
 </html>
