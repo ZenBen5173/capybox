@@ -7,6 +7,7 @@ const MAX_BACKLOG = 96_000; // 3 s: drop audio rather than fall further behind
 let sock: net.Socket | null = null;
 let connected = false;
 let lastTry = 0;
+let lastLog = 0;
 
 function connect() {
   if (sock || Date.now() - lastTry < 1500) return;
@@ -25,5 +26,11 @@ export function play(pcm: Buffer): boolean {
   connect();
   if (!sock || !connected) return false;
   if (sock.writableLength < MAX_BACKLOG) sock.write(pcm);
+  if (pcm.length > 400 && Date.now() - lastLog > 4000) {
+    lastLog = Date.now();
+    console.log("[speaker] voice audio going to the board");
+  }
   return true;
 }
+
+setInterval(() => { if (connected && sock) sock.write(Buffer.alloc(320)); else connect(); }, 15000).unref();

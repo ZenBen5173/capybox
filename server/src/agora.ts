@@ -26,6 +26,7 @@ Never refuse a correct delivery and always keep instructions clear. Help riders 
 
 let session: AgentSession | null = null;
 let lastError = "";
+let sayTurn = 0;
 export const spoken: { t: string; text: string }[] = [];
 
 function areaOf(): Area.US | Area.EU | Area.AP {
@@ -123,12 +124,28 @@ export async function say(text: string): Promise<void> {
   spoken.unshift({ t: new Date().toISOString(), text });
   spoken.length = Math.min(spoken.length, 30);
   console.log("[agent says]", text);
-  if (session?.status !== "running") return;
+  if (session?.status !== "running") {
+    console.warn("[agora] not running, line was not spoken");
+    return;
+  }
+  const mine = ++sayTurn;
+  // The AI also answers whatever the rider just said. Let that start, then talk over it,
+  // and don't let room noise cut our line off.
+  await new Promise((r) => setTimeout(r, 900));
+  if (mine !== sayTurn || session?.status !== "running") return;
   try {
-    await session.say(text, { interruptable: true });
+    await session.say(text, { priority: "INTERRUPT", interruptable: false });
+    lastError = "";
+    console.log("[agora] line accepted");
   } catch (e) {
     lastError = (e as Error).message;
     console.warn("[agora] say failed:", lastError);
+    // a rejected agent is replaced so the next line works
+    if (/401|expired|not found|404/i.test(lastError)) {
+      await session?.stop().catch(() => {});
+      session = null;
+      await startAgent().then(() => session?.say(text, { priority: "INTERRUPT", interruptable: false })).catch(() => {});
+    }
   }
 }
 

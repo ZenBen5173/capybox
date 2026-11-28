@@ -23,6 +23,14 @@ export type LabelResult = {
 
 let worker: Promise<Worker> | null = null;
 const getWorker = () => (worker ??= createWorker("eng"));
+// readers used for label scanning, set to "scattered text" mode
+const makeReader = async () => {
+  const w = await createWorker("eng");
+  await w.setParameters({ tessedit_pageseg_mode: PSM.SPARSE_TEXT });
+  return w;
+};
+let readers: Promise<Worker[]> | null = null;
+const getReaders = () => (readers ??= Promise.all([makeReader(), makeReader()]));
 
 const COURIERS: [RegExp, string][] = [
   [/\bspx\b|shopee/i, "SPX"],
@@ -79,9 +87,9 @@ const AREAS = [
   [0, 0, 1, 1], // everything
 ] as const;
 let pass = 0;
-let psmReady: Promise<unknown> | null = null;
 
-async function flatten(jpeg: Buffer, area: readonly [number, number, number, number], width: number, hard: boolean): Promise<Buffer> {
+async function flatten(src: Buffer, turn: number, area: readonly [number, number, number, number], width: number, hard: boolean): Promise<Buffer> {
+  const jpeg = turn ? await sharp(src).rotate(turn).jpeg({ quality: 92 }).toBuffer() : src;
   const meta = await sharp(jpeg).metadata();
   const W = meta.width ?? 1280, H = meta.height ?? 720;
   const { data, info } = await sharp(jpeg)
@@ -116,24 +124,36 @@ export function householdWords(text: string, household: string): string[] {
 
 export type ScanResult = LabelResult & { similarity: number };
 
+/** Direction (degrees) that last showed our address; tried on every other pass. */
+let goodTurn: number | null = null;
+const TURNS = [0, 180, 90, 270];
+
 export async function readLabel(jpeg: Buffer, household?: string, ownerName?: string): Promise<ScanResult> {
   const n = pass++;
-  const w = await getWorker();
-  await (psmReady ??= w.setParameters({ tessedit_pageseg_mode: PSM.SPARSE_TEXT }));
-  const { data } = await w.recognize(await flatten(jpeg, AREAS[n % AREAS.length]!, n % 8 < 4 ? 1100 : 1500, n % 3 !== 2));
-  const result = parseLabel(data.text);
+  const [a, b] = await getReaders() as [Worker, Worker];
+  // reader A follows the likely direction, reader B keeps searching the other directions
+  const turnA = goodTurn ?? TURNS[n % 2]!;
+  const turnB = TURNS[(n + 1) % 4] === turnA ? TURNS[(n + 2) % 4]! : TURNS[(n + 1) % 4]!;
+  const width = n % 8 < 4 ? 1100 : 1500;
+  const reads = await Promise.all(([[a, turnA, AREAS[n % AREAS.length]!], [b, turnB, AREAS[(n >> 1) % AREAS.length]!]] as const)
+    .map(async ([w, turn, area]) => ({ turn, text: (await w.recognize(await flatten(jpeg, turn, area, width, n % 3 !== 2))).data.text })));
+
+  const scored = reads.map((r) => ({ ...r, hits: household ? householdWords(r.text, household) : [] }));
+  const best = scored[0]!.hits.length >= scored[1]!.hits.length ? scored[0]! : scored[1]!;
+  const result = parseLabel(best.text);
   if (!household) return { ...result, similarity: 0 };
+  if (best.hits.length >= 2) goodTurn = best.turn;
 
   const all = norm(household).split(" ").filter((x) => x.length > 1 || /\d/.test(x));
   const now = Date.now();
-  const hits = householdWords(data.text, household);
-  evidence = [...evidence.filter((e) => now - e.at < 10000), { at: now, words: hits }];
+  evidence = [...evidence.filter((e) => now - e.at < 12000), ...scored.map((r) => ({ at: now, words: r.hits }))];
   const total = new Set(evidence.flatMap((e) => e.words));
   const similarity = total.size / all.length;
   // Ours if most of our address has been seen, including a number (house or street number).
   if (similarity >= 0.6 && [...total].some((x) => /\d/.test(x))) {
-    const text = data.text.toLowerCase();
-    return { ...result, found: true, address: household, similarity,
+    const text = scored.map((r) => r.text).join(" ").toLowerCase();
+    const courier = result.courier ?? parseLabel(text).courier;
+    return { ...result, courier, found: true, address: household, similarity,
       recipientName: ownerName && text.includes(ownerName.split(" ")[0]!.toLowerCase()) ? ownerName : result.recipientName };
   }
   return { ...result, similarity };
