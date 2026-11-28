@@ -128,21 +128,34 @@ export type ScanResult = LabelResult & { similarity: number };
 let goodTurn: number | null = null;
 const TURNS = [0, 180, 90, 270];
 
-export async function readLabel(jpeg: Buffer, household?: string, ownerName?: string): Promise<ScanResult> {
+/** Extra zoomed views for a webcam, where the label is upright but small. */
+const WEBCAM_AREAS = [
+  [0.16, 0.14, 0.68, 0.72], // centre guide box
+  [0, 0, 1, 1],
+  [0.25, 0.22, 0.5, 0.56], // zoom
+  [0, 0, 0.65, 1],
+  [0.35, 0, 0.65, 1],
+] as const;
+
+export async function readLabel(jpeg: Buffer, household?: string, ownerName?: string, upright = false): Promise<ScanResult> {
   const n = pass++;
   const [a, b] = await getReaders() as [Worker, Worker];
   // reader A follows the likely direction, reader B keeps searching the other directions
   const turnA = goodTurn ?? TURNS[n % 2]!;
   const turnB = TURNS[(n + 1) % 4] === turnA ? TURNS[(n + 2) % 4]! : TURNS[(n + 1) % 4]!;
   const width = n % 8 < 4 ? 1100 : 1500;
-  const reads = await Promise.all(([[a, turnA, AREAS[n % AREAS.length]!], [b, turnB, AREAS[(n >> 1) % AREAS.length]!]] as const)
+  // A webcam picture is already upright: both readers look at different parts of it, unrotated.
+  const plan = upright
+    ? ([[a, 0, WEBCAM_AREAS[(n * 2) % WEBCAM_AREAS.length]!], [b, 0, WEBCAM_AREAS[(n * 2 + 1) % WEBCAM_AREAS.length]!]] as const)
+    : ([[a, turnA, AREAS[n % AREAS.length]!], [b, turnB, AREAS[(n >> 1) % AREAS.length]!]] as const);
+  const reads = await Promise.all(plan
     .map(async ([w, turn, area]) => ({ turn, text: (await w.recognize(await flatten(jpeg, turn, area, width, n % 3 !== 2))).data.text })));
 
   const scored = reads.map((r) => ({ ...r, hits: household ? householdWords(r.text, household) : [] }));
   const best = scored[0]!.hits.length >= scored[1]!.hits.length ? scored[0]! : scored[1]!;
   const result = parseLabel(best.text);
   if (!household) return { ...result, similarity: 0 };
-  if (best.hits.length >= 2) goodTurn = best.turn;
+  if (!upright && best.hits.length >= 2) goodTurn = best.turn;
 
   const all = norm(household).split(" ").filter((x) => x.length > 1 || /\d/.test(x));
   const now = Date.now();

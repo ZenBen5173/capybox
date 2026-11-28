@@ -387,9 +387,10 @@ const fill=new THREE.PointLight(0xffd79a,0,230,1.4);fill.position.set(0,128,46);
 const coneMat=new THREE.MeshBasicMaterial({color:0xffe3ad,transparent:true,opacity:0,side:THREE.DoubleSide,depthWrite:false,blending:THREE.AdditiveBlending});
 E(new THREE.CylinderGeometry(7,72,144,48,1,true),coneMat,[0,72,LZ+8],[-.11,0,0]).receiveShadow=false;
 const hemi=scene.children.find(o=>o.isHemisphereLight);
-let lit=0,litTarget=0;
-(function glow(){requestAnimationFrame(glow);lit+=(litTarget-lit)*.07;
-  hemi.intensity=.2+.2*lit;sun.intensity=.12+.1*lit;rim.intensity=.22;rim.color.setHex(0x6d86d6);
+let lit=0,litTarget=0,day=0,dayTarget=0;
+const NIGHT=new THREE.Color(0x070b18),DAY=new THREE.Color(0x9cc3e8),sky=new THREE.Color();
+(function glow(){requestAnimationFrame(glow);lit+=(litTarget-lit)*.07;day+=(dayTarget-day)*.05;sky.copy(NIGHT).lerp(DAY,day);renderer.setClearColor(sky,1);scene.fog.color.copy(sky);
+  hemi.intensity=.2+.2*lit+.5*day;sun.intensity=.12+.1*lit+.55*day;rim.intensity=.22;rim.color.setHex(0x6d86d6);
   porch.intensity=1.5*lit;fill.intensity=.55*lit;bulbMat.emissiveIntensity=1.6*lit;coneMat.opacity=.075*lit;
   windows.forEach((w,i)=>w.material.color.setHex(i%2?0x7a5a26:0x3c3426))})();
 
@@ -410,7 +411,6 @@ function journey(state){const n=ORDER[state];document.querySelectorAll('.jn').fo
 
 function enter(state){
   journey(state);
-  litTarget=state==='standby'?0:1;
   $('stage').classList.toggle('alarm',state==='alarm'||state==='mismatch');
   if(state==='done'&&!feed){feedBtn.disabled=false;feedBtn.click();return}
   if(feed)return;
@@ -437,6 +437,7 @@ function paint(s){
   $('title').textContent=ui.title||'Zzz... feed me';$('sub').textContent=state==='standby'?'Tap to simulate a visitor':(ui.subtitle||'');
   const src='/faces/'+(ui.face||'idle')+'.gif';if($('face').getAttribute('src')!==src)$('face').setAttribute('src',src);
   if(shown!==state){shown=state;buttons(state)}
+  const dark=!s.deviceOnline||(k.light??0)<35;dayTarget=dark?0:1;litTarget=dark&&state!=='standby'?1:0;
   // light: vertical bar, sun on top, moon below
   const light=Math.max(0,Math.min(100,k.light??0));$('lightFill').style.height=light+'%';$('lightBox').title=light+'% light';
   $('lightBox').classList.toggle('dim',light<35);

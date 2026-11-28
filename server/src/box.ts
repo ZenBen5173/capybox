@@ -40,8 +40,16 @@ function brightness(): number {
   return light < 25 ? 100 : 70;
 }
 
+/** Below this ambient-light percentage the surroundings count as dark. */
+const DARK_BELOW = Number(process.env.DARK_BELOW ?? 35);
+const isDark = () => (box.sensors?.light ?? 0) < DARK_BELOW;
+let wantsLamp = false; // the current screen asked for the white lamp
+let wasDark: boolean | null = null;
+
 function ui(cmd: Omit<UiCommand, "brightness"> & { brightness?: number }) {
-  void device.postUi({ brightness: brightness(), ...cmd });
+  wantsLamp = cmd.led === "#ffffff" || cmd.led === "auto";
+  const led = wantsLamp ? (isDark() ? "#ffffff" : "off") : cmd.led;
+  void device.postUi({ brightness: brightness(), ...cmd, led });
 }
 
 function setState(s: BoxState) {
@@ -258,7 +266,7 @@ async function visionTick() {
     if (!jpeg) { box.lastVision = "no camera frame"; return; }
     const owner = db.household.owners.find((o) => o.faceDescriptor?.length);
     const [label, face] = await Promise.all([
-      box.faceCheck ? Promise.resolve(null) : readLabel(jpeg, db.household.address, config.ownerName).catch((e) => { box.lastVision = `ocr error: ${(e as Error).message}`; return null; }),
+      box.faceCheck ? Promise.resolve(null) : readLabel(jpeg, db.household.address, config.ownerName, device.usingLaptopCamera()).catch((e) => { box.lastVision = `ocr error: ${(e as Error).message}`; return null; }),
       owner ? matchFace(jpeg, owner.faceDescriptor!).catch((e) => { console.warn("[face]", (e as Error).message); return null; }) : Promise.resolve(null),
     ]);
     if (box.state !== "scan") return;
@@ -307,6 +315,11 @@ function onSensors(s: DeviceState) {
   const now = Date.now();
   if (s.pir) { if (!pirSince) pirSince = now; } else pirSince = 0;
 
+  // the room got darker or brighter while the box is waiting: switch the lamp to match
+  if (wasDark !== null && wasDark !== isDark() && wantsLamp && device.lastUi)
+    void device.postUi({ ...device.lastUi, led: isDark() ? "#ffffff" : "off" });
+  wasDark = isDark();
+
   // tamper while locked
   const shakeNew = s.shake || (lastShakeCount >= 0 && s.shake_count > lastShakeCount);
   lastShakeCount = s.shake_count;
@@ -329,7 +342,7 @@ function onSensors(s: DeviceState) {
   if (box.state === "wake" && now - box.since > (s.pir ? 45000 : 20000)) toStandby();
 
   // scan timeout: nobody around for 30 s
-  if (box.state === "scan" && !s.pir && now - box.since > 40000) toStandby();
+  if (box.state === "scan" && !s.pir && !device.usingLaptopCamera() && now - box.since > 40000) toStandby();
   if (box.state === "scan" && now - box.since > 120000) toStandby(); // hard limit
 
   // flap during drop (IMU tilt)
