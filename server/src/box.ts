@@ -65,26 +65,38 @@ export function toStandby() {
 }
 
 export function wake() {
-  if (box.state !== "standby") return;
+  if (box.state !== "standby" || Date.now() < quietUntil) return;
   setState("wake");
   showReady();
-  void say("Ooh, is that for me? Hold your delivery label to my camera, then press the button when you're ready!");
+  void say("Ooooh, hellooo! I smell something yummy! Are you dropping off a parcel for me? Say yes, or tap the green button!");
 }
 
 function showReady() {
-  ui({ screen: "wake", face: "hungry", title: "Feed me!", subtitle: "Hold label, then press button / Tekan butang", color: BLUE, led: "auto" });
+  ui({ screen: "wake", face: "hungry", title: "Parcel for me?", subtitle: "Say YES or tap / Ada parcel?", color: BLUE, led: "#ffffff", brightness: 100, vibrate_ms: 200 });
 }
 
 /** Manual scan trigger: board button (AI / touch) or the web button. */
 export function startScan() {
   if (!["standby", "wake", "mismatch", "scan"].includes(box.state)) return;
+  const already = box.state === "scan";
   toScan();
+  if (!already) void say("Yaaay, snack time! Show me the label. Look at my screen and fit it inside. Closer, closer!");
+}
+
+let quietUntil = 0;
+/** Rider answered the "dropping off a parcel?" question, by voice or touch. */
+export function riderAnswer(yes: boolean) {
+  if (box.state !== "wake") return;
+  if (yes) return startScan();
+  toStandby();
+  quietUntil = Date.now() + 10000;
+  void say("Awww, no snack for me? Okay lah, come back when you have one. Bye bye!");
 }
 
 function toScan() {
   setState("scan");
   box.label = null;
-  ui({ screen: "scan", face: "hungry", title: "Sniffing label...", subtitle: "Show label / Tunjuk label", color: BLUE, led: "auto" });
+  ui({ screen: "scan", face: "hungry", title: "Sniffing label...", subtitle: "Fit label in view / Tunjuk label", color: BLUE, led: "#ffffff", brightness: 100 });
 }
 
 /** Called with a label result (from vision or the demo control). */
@@ -98,12 +110,12 @@ export async function onLabel(l: LabelResult, labelPhotoUrl?: string) {
   if (match) {
     setState("confirm");
     ui({ screen: "confirm", face: "hungry", title: `Yum! For ${who}`, subtitle: courier, color: GREEN, led: GREEN });
-    void say(`Mmm, a ${courier} snack for ${who}! Pop it in my mouth and close the flap.`);
+    void say(`Mmmmm! Got it! A juicy ${courier} snack for ${who}! Open wide, ahhh! Pop it in my mouth, then close the flap!`);
     after(2500, () => toDrop());
   } else {
     setState("mismatch");
     ui({ screen: "mismatch", face: "angry", title: "Bleh! Not my food", subtitle: `I live at ${db.household.address}`, color: AMBER, led: AMBER, vibrate_ms: 300 });
-    void say(`Bleh! That's not my food. This label is for a different address. I live at ${db.household.address}, please check it lah.`);
+    void say(`Bleeeh! Yucky! That's not my food lah! This label is for a different house. I live at ${db.household.address}. Please check again!`);
     after(10000, () => { if (box.state === "mismatch") { setState("wake"); showReady(); } });
   }
 }
@@ -116,7 +128,7 @@ function toDrop() {
   dropPhotoUrl = "";
   ui({ screen: "drop", face: "hungry", title: "Open wide...", subtitle: "Drop it in, close the flap", color: GREEN, led: GREEN });
   after(20000, () => {
-    if (box.state === "drop" && !flapWasOpen) void say("I'm still hungry! Push the parcel through my front flap, then close my mouth.");
+    if (box.state === "drop" && !flapWasOpen) void say("Helloooo? My tummy is still rumbling! Push the parcel in, close my mouth, or tap done!");
   });
 }
 
@@ -137,11 +149,11 @@ export async function dropComplete() {
   });
   addEvent("rider_drop", dropUrl, `${d.courier ?? "?"} for ${d.recipientName ?? "?"}`);
   log(`delivery saved ${d.id}`);
-  ui({ screen: "done", face: "chew", title: "Nom nom! Thanks!", subtitle: "Delivered / Terima kasih!", color: GREEN, led: GREEN, vibrate_ms: 150 });
-  void say("Nom nom nom! Delicious. Thanks for feeding me!");
+  ui({ screen: "done", face: "chew", title: "ALL DONE! You can go", subtitle: "Delivery saved / Terima kasih!", color: GREEN, led: GREEN, vibrate_ms: 600 });
+  void say("Nom nom nom nom! Buuurp! Ooh, excuse me! That was SO delicious! All done, your delivery is saved. You can go now. Thank you for feeding me, bye bye!");
   lastDoneAt = Date.now();
   lingerAlerted = false;
-  after(8000, () => toStandby());
+  after(12000, () => { toStandby(); quietUntil = Date.now() + 10000; });
 }
 
 let relockTimer: NodeJS.Timeout | null = null;
@@ -153,8 +165,8 @@ export async function unlock(how: "owner_phone_unlock" | "owner_face_unlock", na
   if (how === "owner_face_unlock") {
     ui({ screen: "welcome", face: "love", title: `Hi ${first}!`, subtitle: `${n} parcel${n === 1 ? "" : "s"} kept safe`, color: GREEN, led: GREEN });
     void say(n === 0
-      ? `Welcome back, ${first}! No parcels today, my tummy is empty.`
-      : `Welcome back, ${first}! I've been guarding ${n} tasty parcel${n === 1 ? "" : "s"} for you. Don't worry, I didn't eat ${n === 1 ? "it" : "them"}.`);
+      ? `Yaaay, ${first} is home! No parcels today, my poor tummy is empty!`
+      : `Yaaay, ${first} is home! I've been guarding ${n} yummy parcel${n === 1 ? "" : "s"} for you. I promise I didn't eat ${n === 1 ? "it" : "them"}. Okay, maybe I licked one!`);
     after(3000, () => ui({ screen: "unlocked", face: "love", title: "UNLOCKED", subtitle: "Come get your snacks", color: GREEN, led: GREEN }));
   } else {
     ui({ screen: "unlocked", face: "love", title: "UNLOCKED", subtitle: "Come get your snacks", color: GREEN, led: GREEN });
@@ -179,8 +191,8 @@ export async function alarm(type: "tamper" | "face_fail" | "lingering", note: st
     setState("alarm");
     ui({ screen: "alarm", face: "angry", title: "Hands off!", subtitle: note, color: RED, led: "flash_red", vibrate_ms: 1500, brightness: 100 });
     void say(type === "tamper"
-      ? "Hey! Hands off my snacks! I'm taking your photo."
-      : "You're not my owner. No snacks for you! I've told the owner.");
+      ? "HEY HEY HEY! Hands off my snacks! Say cheese, I'm taking your photo!"
+      : "Nuh uh! You are not my owner! No snacks for you! I'm telling!");
     after(20000, () => box.state === "alarm" && toStandby());
   }
   const p = await photo(type);
@@ -261,7 +273,10 @@ function onSensors(s: DeviceState) {
     (s.ai_presses ?? 0) > (prev.ai_presses ?? 0) ||
     (!!s.buttons?.left && !prev.buttons?.left) ||
     (!!s.buttons?.right && !prev.buttons?.right));
-  if (pressed && (box.state === "standby" || box.state === "wake")) startScan();
+  if (pressed && box.state === "wake") riderAnswer(true);
+  else if (pressed && box.state === "standby") startScan();
+  else if (pressed && box.state === "drop") void dropComplete(); // on-screen DONE
+  if (!!prev && (s.no_presses ?? 0) > (prev.no_presses ?? 0)) riderAnswer(false);
 
   // ready screen: give up if nobody is around for 60 s
   if (box.state === "wake" && !s.pir && now - box.since > 60000) toStandby();
@@ -274,6 +289,8 @@ function onSensors(s: DeviceState) {
     if (s.flap_open && !flapWasOpen) {
       flapWasOpen = true;
       log("flap opened");
+      ui({ screen: "drop", face: "hungry", title: "Ahhh! Now close me", subtitle: "Or tap DONE", color: GREEN, led: GREEN, vibrate_ms: 150 });
+      void say("Aaaah! Yes, right there! Now close my mouth!");
       void photo("drop").then((u) => { if (u) dropPhotoUrl = u; });
     }
     if (!s.flap_open && flapWasOpen) void dropComplete();

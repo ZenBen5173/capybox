@@ -9,6 +9,7 @@ export type DeviceState = {
   shake_count: number;
   buttons?: { left: boolean; right: boolean; ai: boolean };
   ai_presses?: number;
+  no_presses?: number;
   camera?: boolean;
   interaction?: boolean;
   uptime_ms?: number;

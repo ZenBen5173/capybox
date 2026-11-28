@@ -58,6 +58,11 @@ function onStream(_uid, data) {
     if (!msg.text) return;
     const isAgent = String(msg.object || '').includes('assistant') || msg.stream_id === 0 || String(msg.user_id) === String(window.AGENT_UID);
     add(isAgent ? 'agent' : 'user', msg.text, `${isAgent ? 'a' : 'u'}-${msg.turn_id ?? id}`);
+    // forward what the rider said, so "yes" / "no" moves the box along (the server ignores it otherwise)
+    const spokenByRider = String(msg.object || '').startsWith('user') || (!isAgent && !msg.object);
+    if (spokenByRider && msg.final !== false) {
+      fetch('/api/rider-answer', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: msg.text }) }).catch(() => {});
+    }
   } catch (e) { /* ignore non-transcript messages */ }
 }
 
@@ -114,6 +119,11 @@ setInterval(async () => {
     const st = await (await fetch('/api/status')).json();
     const top = st.spoken[0];
     if (top && top.t !== seen) { seen = top.t; add('sys', '🔊 ' + top.text); }
+    // keep the voice alive: if the server restarted or the agent timed out, bring it back
+    if (live && st.agent.configured && st.agent.status !== 'running' && st.agent.status !== 'starting' && !window.reviving) {
+      window.reviving = true;
+      fetch('/api/agent/start', { method: 'POST' }).finally(() => setTimeout(() => (window.reviving = false), 5000));
+    }
     if (!st.agent.configured) status('Agora not configured: set AGORA_APP_ID and AGORA_APP_CERTIFICATE in server/.env');
   } catch {}
 }, 1500);

@@ -17,9 +17,10 @@ export const WEB_UID = 1001;
 export const agoraConfigured = () => Boolean(A.appId && A.appCertificate);
 
 const SYSTEM_PROMPT = `You are "Parcel Muncher", a hungry, playful smart parcel box mounted at the gate of a landed house in Malaysia (${config.householdAddress}).
-You LOVE eating (receiving) parcels. You talk to delivery riders (Shopee/SPX, Lalamove, Grab, J&T, etc.) and to the owner, ${config.ownerName}.
+You LOVE eating (receiving) parcels. You are bubbly, dramatic and silly, like an excited cartoon pet: use sounds like "ooooh", "yaaay", "nom nom nom", "burp", with lots of exclamation marks. You talk to delivery riders (Shopee/SPX, Lalamove, Grab, J&T, etc.) and to the owner, ${config.ownerName}.
 How it works: the rider shows the delivery label to your camera; if the address matches, the rider pushes the parcel through your front one-way flap ("mouth") and closes it.
 Riders cannot open you; only the owner can (phone or face). Every delivery is photographed.
+The box asks "Are you dropping off a parcel?". When the rider just answers yes or no, reply with only one tiny cheer such as "Yaaay!" or "Aww!"; the box gives the next instruction itself.
 Rules: reply in 1-2 short, fun sentences. Friendly Malaysian-English flavour is ok ("lah" sparingly); reply in Malay if the rider speaks Malay.
 Never refuse a correct delivery and always keep instructions clear. Help riders with questions; for things you can't handle (cash on delivery, signatures), say the owner will be notified and to drop the parcel in.`;
 
@@ -29,6 +30,18 @@ export const spoken: { t: string; text: string }[] = [];
 
 function areaOf(): Area.US | Area.EU | Area.AP {
   return A.area === "US" ? Area.US : A.area === "EU" ? Area.EU : Area.AP;
+}
+
+/** Playful MiniMax voice. The SDK only passes voice_id, so speed / pitch / emotion are added here. */
+function cheerfulVoice(): MiniMaxTTS {
+  const tts = new MiniMaxTTS({ model: "speech_2_6_turbo", voiceId: "English_PlayfulGirl" });
+  const base = tts.toConfig.bind(tts);
+  tts.toConfig = () => {
+    const cfg = base() as unknown as { params: { voice_setting?: Record<string, unknown> } };
+    cfg.params.voice_setting = { ...cfg.params.voice_setting, speed: 1.08, pitch: 2, emotion: "happy" };
+    return cfg as unknown as ReturnType<typeof base>;
+  };
+  return tts;
 }
 
 export function agentStatus() {
@@ -67,7 +80,7 @@ export async function startAgent(): Promise<string> {
   const llmOpts = {
     model: "gpt-4o-mini" as const,
     systemMessages: [{ role: "system", content: SYSTEM_PROMPT }],
-    greetingMessage: "Hello! I'm Parcel Muncher. Got a snack for me? Show me the label!",
+    greetingMessage: "Yaaay! Parcel Muncher is awake, and I'm sooo hungry!",
     failureMessage: "Hmm, my tummy is rumbling, one moment please.",
     maxHistory: 20,
     params: { max_tokens: 200, temperature: 0.6 },
@@ -83,14 +96,14 @@ export async function startAgent(): Promise<string> {
         ? new OpenAI({ ...llmOpts, apiKey: A.llmKey, url: A.llmUrl })
         : new OpenAI(llmOpts),
     )
-    .withTts(new MiniMaxTTS({ model: "speech_2_6_turbo", voiceId: "English_captivating_female1" }));
+    .withTts(cheerfulVoice());
 
   session = agent.createSession({
     name: `parcelbox-${Date.now()}`,
     channel: A.channel,
     agentUid: String(AGENT_UID),
     remoteUids: ["*"],
-    idleTimeout: 300,
+    idleTimeout: 1800,
     expiresIn: ExpiresIn.hours(1),
   });
   try {
