@@ -19,6 +19,7 @@ export const box = {
   sensors: null as DeviceState | null,
   label: null as (LabelResult & { addressMatch: boolean; photoUrl: string }) | null,
   faceFails: 0,
+  faceCheck: false, // true after "no parcel": looking for the owner's face
   lastVision: "",
   log: [] as { t: string; msg: string }[],
 };
@@ -58,7 +59,12 @@ export const parcelCount = () => db.deliveries.filter((d) => !d.collected).lengt
 
 // ---------------- transitions ----------------
 
+/** Pause before the box greets anyone again, so it never nags someone standing nearby. */
+const REWAKE_PAUSE_MS = 12000;
 export function toStandby() {
+  if (box.state !== "standby") quietUntil = Math.max(quietUntil, Date.now() + REWAKE_PAUSE_MS);
+  box.faceCheck = false;
+  box.faceFails = 0;
   setState("standby");
   box.label = null;
   ui({ screen: "locked", face: "idle", title: "Zzz... feed me", subtitle: "Parcel Muncher", color: "#334155", led: "off", brightness: 20 });
@@ -75,6 +81,18 @@ function showReady() {
   ui({ screen: "wake", face: "hungry", title: "Parcel for me?", subtitle: "Say YES or tap / Ada parcel?", color: BLUE, led: "#ffffff", brightness: 100, vibrate_ms: 200 });
 }
 
+/** Only here can a face count as "wrong person". A rider scanning a parcel is never treated as a thief. */
+function toFaceCheck() {
+  setState("scan");
+  box.faceCheck = true;
+  box.faceFails = 0;
+  ui({ screen: "scan", face: "hungry", title: "Is that my owner?", subtitle: "Look at me", color: BLUE, led: "#ffffff", brightness: 100 });
+  void say("No parcel? Hmm, are you my owner? Look at me!");
+  after(15000, () => {
+    if (box.state === "scan" && box.faceCheck) { toStandby(); void say("Okay lah, bye bye!"); }
+  });
+}
+
 let otherSeen: string[] = [];
 /** True once the same, clearly different, address has been read twice. A garbled read of ours never counts. */
 function confirmedOtherAddress(address: string, similarity: number): boolean {
@@ -89,7 +107,8 @@ function confirmedOtherAddress(address: string, similarity: number): boolean {
 /** Manual scan trigger: board button (AI / touch) or the web button. */
 export function startScan() {
   if (!["standby", "wake", "mismatch", "scan"].includes(box.state)) return;
-  const already = box.state === "scan";
+  const already = box.state === "scan" && !box.faceCheck;
+  if (already) return;
   toScan();
   if (!already) void say("Yaaay, snack time! Show me the label. Look at my screen and fit it inside. Closer, closer!");
 }
@@ -99,13 +118,14 @@ let quietUntil = 0;
 export function riderAnswer(yes: boolean) {
   if (box.state !== "wake") return;
   if (yes) return startScan();
+  if (db.household.owners.some((o) => o.faceDescriptor?.length)) return toFaceCheck();
   toStandby();
-  quietUntil = Date.now() + 10000;
   void say("Awww, no snack for me? Okay lah, come back when you have one. Bye bye!");
 }
 
 function toScan() {
   setState("scan");
+  box.faceCheck = false;
   box.label = null;
   otherSeen = [];
   resetEvidence();
@@ -140,6 +160,12 @@ function toDrop() {
   flapWasOpen = false;
   dropPhotoUrl = "";
   ui({ screen: "drop", face: "hungry", title: "Open wide...", subtitle: "Drop it in, close the flap", color: GREEN, led: GREEN });
+  after(60000, () => {
+    if (box.state !== "drop") return;
+    void photo("unfinished").then((u) => addEvent("lingering", u, `Delivery not finished: ${box.label?.courier ?? "?"} for ${box.label?.recipientName ?? "?"}`));
+    toStandby();
+    void say("Aww, you did not feed me. I will tell my owner. Bye bye!");
+  });
   after(20000, () => {
     if (box.state === "drop" && !flapWasOpen) void say("Helloooo? My tummy is still rumbling! Push the parcel in, close my mouth, or tap done!");
   });
@@ -224,7 +250,7 @@ async function visionTick() {
     if (!jpeg) { box.lastVision = "no camera frame"; return; }
     const owner = db.household.owners.find((o) => o.faceDescriptor?.length);
     const [label, face] = await Promise.all([
-      readLabel(jpeg, db.household.address, config.ownerName).catch((e) => { box.lastVision = `ocr error: ${(e as Error).message}`; return null; }),
+      box.faceCheck ? Promise.resolve(null) : readLabel(jpeg, db.household.address, config.ownerName).catch((e) => { box.lastVision = `ocr error: ${(e as Error).message}`; return null; }),
       owner ? matchFace(jpeg, owner.faceDescriptor!).catch((e) => { console.warn("[face]", (e as Error).message); return null; }) : Promise.resolve(null),
     ]);
     if (box.state !== "scan") return;
@@ -236,7 +262,7 @@ async function visionTick() {
       box.lastVision = `label: ${label.recipientName} / ${label.courier} / ${label.address}`;
       return void onLabel(label, savePhoto(jpeg, "label"));
     }
-    if (face?.faceVisible && !face.match) {
+    if (box.faceCheck && face?.faceVisible && !face.match) {
       box.faceFails++;
       box.lastVision = `face fail ${box.faceFails}/3 (distance ${face.distance})`;
       if (box.faceFails >= 3) {
@@ -288,14 +314,15 @@ function onSensors(s: DeviceState) {
     (!!s.buttons?.right && !prev.buttons?.right));
   if (pressed && box.state === "wake") riderAnswer(true);
   else if (pressed && box.state === "standby") startScan();
-  else if (pressed && box.state === "drop") void dropComplete(); // on-screen DONE
+  else if (pressed && box.state === "drop" && now - box.since > 4000) void dropComplete(); // on-screen DONE
   if (!!prev && (s.no_presses ?? 0) > (prev.no_presses ?? 0)) riderAnswer(false);
 
   // ready screen: give up if nobody is around for 60 s
-  if (box.state === "wake" && !s.pir && now - box.since > 60000) toStandby();
+  if (box.state === "wake" && now - box.since > (s.pir ? 45000 : 20000)) toStandby();
 
   // scan timeout: nobody around for 30 s
-  if (box.state === "scan" && !s.pir && now - box.since > 120000) toStandby();
+  if (box.state === "scan" && !s.pir && now - box.since > 40000) toStandby();
+  if (box.state === "scan" && now - box.since > 120000) toStandby(); // hard limit
 
   // flap during drop (IMU tilt)
   if (box.state === "drop") {

@@ -36,8 +36,8 @@
 static const char *TAG = "parcel_box";
 
 #define JPEG_QUALITY     65
-#define PV_W             416
-#define PV_H             234
+#define PV_W             280
+#define PV_H             280 /* square: centre of the camera frame */
 #define JPEG_TIMEOUT_MS  1000
 #define SHAKE_DELTA_G    1.6f
 #define IMU_PERIOD_MS    40
@@ -186,7 +186,7 @@ static void ui_create(void)
     lv_obj_align(s_status, LV_ALIGN_BOTTOM_MID, 0, -14);
 
     s_pv_img = lv_image_create(scr);
-    lv_obj_align(s_pv_img, LV_ALIGN_TOP_MID, 0, 48);
+    lv_obj_align(s_pv_img, LV_ALIGN_TOP_MID, 0, 18);
     lv_obj_add_flag(s_pv_img, LV_OBJ_FLAG_HIDDEN);
     s_btn_yes = make_touch_btn(scr, "YES!", 0x16A34A, false, &s_btn_yes_label);
     s_btn_no = make_touch_btn(scr, "NO", 0x475569, true, NULL);
@@ -408,11 +408,12 @@ static void preview_task(void *arg)
             if (frame.pixel_format == V4L2_PIX_FMT_UYVY && frame.size >= (size_t)frame.width * frame.height * 2) {
                 const uint8_t *src = (const uint8_t *)frame.data;
                 for (int y = 0; y < PV_H; y++) {
-                    const uint8_t *row = src + (size_t)((PV_H - 1 - y) * (int)frame.height / PV_H) * frame.width * 2; /* camera is upside down */
                     uint16_t *out = buf[idx] + y * PV_W;
                     for (int x = 0; x < PV_W; x++) {
-                        const int sx = (x * (int)frame.width / PV_W) & ~1;
-                        const uint8_t *px = row + sx * 2;
+                        /* turned to match how the module sits: screen x runs down the sensor, screen y across it */
+                        const int sx = (((int)frame.width - (int)frame.height) / 2 + y * (int)frame.height / PV_H) & ~1;
+                        const int sy = x * (int)frame.height / PV_W;
+                        const uint8_t *px = src + ((size_t)sy * frame.width + sx) * 2;
                         out[x] = yuv565(px[1], px[0], px[2]);
                     }
                 }

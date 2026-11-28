@@ -68,6 +68,11 @@ function onStream(_uid, data) {
 
 // Send the agent's voice to the speaker on the box. The laptop stays silent while that works,
 // and the mic is muted while the box talks so it never hears (and answers) itself.
+let listening = false; // true only while the box has asked a question
+setInterval(async () => {
+  try { listening = !!(await (await fetch('/api/status')).json()).listening; } catch { listening = false; }
+  if (!listening) mic?.setVolume(0);
+}, 400);
 let relay = null, outbox = [], sending = false, boardOk = false, soundAt = 0, heardAt = 0, loudest = 0, frames = 0;
 // tell the server (its log) what the relay is doing, and tell the person if a click is needed
 setInterval(() => {
@@ -96,7 +101,7 @@ function toBoard(track) {
     const now = performance.now();
     if (peak > 0.01) soundAt = now;
     if (peak > 0.02) heardAt = now;
-    mic?.setVolume(now - heardAt < 1300 ? 0 : 100);
+    mic?.setVolume(listening && now - heardAt > 1300 ? 100 : 0);
     if (now - soundAt < 500) { outbox.push(pcm); flush(); }
   };
   fetch('/api/speaker', { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: new Int16Array(160) });

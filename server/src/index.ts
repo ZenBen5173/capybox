@@ -28,6 +28,7 @@ const wrap =
   };
 
 app.get("/api/status", wrap(() => ({
+  listening: box.state === "wake",
   state: box.state,
   since: box.since,
   deviceUrl: config.deviceUrl,
@@ -62,6 +63,8 @@ app.post("/api/scan", wrap(() => boxm.startScan()));
 app.post("/api/rider-answer", wrap((req) => {
   const text = String(req.body?.text ?? req.body?.answer ?? "").toLowerCase();
   console.log("[rider said]", JSON.stringify(text), "| box:", box.state);
+  const words = text.replace(/[^a-z' ]+/g, " ").trim().split(/\s+/).filter(Boolean);
+  if (!words.length || words.length > 5) return;
   if (/\b(no|nope|nah|tak|tidak)\b/.test(text)) boxm.riderAnswer(false);
   else if (/\b(yes|yeah|yea|yep|yup|ya|sure|boleh|ada|parcel|delivery)\b/.test(text)) boxm.riderAnswer(true);
 }));
