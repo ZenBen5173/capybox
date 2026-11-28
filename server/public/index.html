@@ -213,7 +213,7 @@ refresh(); setInterval(refresh, 1000);
 // live camera: load the next frame only after the previous one arrives
 (function cam() {
   const next = new Image();
-  next.onload = () => { document.getElementById('cam').src = next.src; setTimeout(cam, 350); };
+  next.onload = () => { document.getElementById('cam').src = next.src; setTimeout(cam, 30); };
   next.onerror = () => setTimeout(cam, 1500);
   next.src = '/api/camera.jpg?t=' + Date.now();
 })();

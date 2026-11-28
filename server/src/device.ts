@@ -39,7 +39,7 @@ let frame: { at: number; jpeg: Buffer } | null = null;
 let inflight: Promise<Buffer | null> | null = null;
 
 export function getJpg(): Promise<Buffer | null> {
-  if (frame && Date.now() - frame.at < 300) return Promise.resolve(frame.jpeg);
+  if (frame && Date.now() - frame.at < 120) return Promise.resolve(frame.jpeg);
   return (inflight ??= fetchJpg()
     .then((jpeg) => { if (jpeg) frame = { at: Date.now(), jpeg }; return jpeg; })
     .finally(() => { inflight = null; }));
