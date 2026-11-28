@@ -597,8 +597,8 @@ static void preview_task(void *arg)
                     uint16_t *out = buf[idx] + y * PV_W;
                     for (int x = 0; x < PV_W; x++) {
                         /* turned to match how the module sits: screen x runs down the sensor, screen y across it */
-                        const int sx = (((int)frame.width - (int)frame.height) / 2 + y * (int)frame.height / PV_H) & ~1;
-                        const int sy = x * (int)frame.height / PV_W;
+                        const int sx = (((int)frame.width - (int)frame.height) / 2 + (PV_H - 1 - y) * (int)frame.height / PV_H) & ~1;
+                        const int sy = (PV_W - 1 - x) * (int)frame.height / PV_W;
                         const uint8_t *px = src + ((size_t)sy * frame.width + sx) * 2;
                         out[x] = yuv565(px[1], px[0], px[2]);
                     }

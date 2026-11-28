@@ -59,7 +59,7 @@ async function fetchJpg(): Promise<Buffer | null> {
     if (!r.ok) return null;
     const raw = Buffer.from(await r.arrayBuffer());
     // The camera module sits upside down on this board (CAMERA_ROTATE=0 to turn this off).
-    const turn = Number(process.env.CAMERA_ROTATE ?? 270);
+    const turn = Number(process.env.CAMERA_ROTATE ?? 90);
     return turn ? await sharp(raw).rotate(turn).jpeg({ quality: 90 }).toBuffer() : raw;
   } catch {
     return null;
