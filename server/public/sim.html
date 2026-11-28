@@ -1,0 +1,416 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CapyBox live twin</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600&family=Nunito:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: warm, playful product concept, short plain words
+IDEA: a toy on a turntable you can spin and feed
+PICTURE: rotatable 3D capybara parcel box with working lights and a nom animation
+COLOUR and TYPE: capybara brown on mint, watermelon pink accent; Fredoka + Nunito
+LAYOUT: modest title, big viewer, control bar, then parts list beside sizes and lights */
+:root{color-scheme:light dark;--bg:light-dark(#e3f1ea,#121d1a);--panel:light-dark(#fbfefc,#1b2a25);--ink:light-dark(#2a2018,#f2eadf);--mute:light-dark(#6c5e51,#b9ab9c);--line:light-dark(#c9dfd3,#2e433b);--acc:#e2546a;--brown:light-dark(#8a5734,#d9a679)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Nunito,system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(20px,3.5vw,48px) max(5vw,16px);max-width:1340px;margin:0 auto}
+.top{padding-bottom:8px}
+h1,h2{font-family:Fredoka,Nunito,sans-serif;font-weight:600;line-height:1.05;margin:0;text-wrap:balance}
+h1{font-size:clamp(32px,5vw,48px);color:var(--brown)}
+h2{font-size:22px;margin-bottom:12px}
+.lede{max-width:62ch;margin:10px 0 0;color:var(--mute);font-size:17px}
+.stage{position:relative;height:clamp(420px,66vh,720px);border-radius:24px;overflow:hidden;background:radial-gradient(120% 90% at 50% 30%,light-dark(#f7fcf9,#20322c),light-dark(#cfe6da,#0f1916));border:1px solid var(--line);touch-action:none}
+.stage canvas{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:grab}
+.stage canvas:active{cursor:grabbing}
+.hint,.status{position:absolute;margin:0;font-size:13px;pointer-events:none;color:var(--mute)}
+.hint{left:16px;bottom:12px}
+.status{right:16px;top:14px;font-family:Fredoka,sans-serif;font-size:15px;background:var(--panel);color:var(--ink);padding:6px 12px;border-radius:999px;border:1px solid var(--line)}
+.bar{display:flex;flex-wrap:wrap;gap:12px 20px;align-items:center;margin-top:14px}
+.grp{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.lab{font-weight:700;font-size:14px;color:var(--mute);margin-right:4px}
+button{font:600 15px/1 Nunito,sans-serif;color:var(--ink);min-height:44px;padding:0 16px;border-radius:999px;border:1px solid var(--line);background:var(--panel);cursor:pointer}
+button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+button:focus-visible,input:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.cta{background:var(--acc);border-color:var(--acc);color:#fff;font-family:Fredoka,sans-serif;font-size:17px;padding:0 22px;margin-left:auto}
+.cta:disabled{opacity:.6;cursor:default}
+.spin{display:flex;align-items:center;gap:8px;font-weight:600;font-size:15px;min-height:44px;cursor:pointer}
+.spin input{width:20px;height:20px;accent-color:var(--acc)}
+.info{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:clamp(24px,4vw,56px);padding-top:16px}
+ol{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.part{display:grid;grid-template-columns:36px minmax(0,1fr);gap:12px;align-items:start;width:100%;text-align:left;height:auto;padding:12px 14px;border-radius:16px;line-height:1.4}
+.part b{font-family:Fredoka,sans-serif;font-weight:500;font-size:17px;display:block;margin-bottom:2px}
+.part span.t{font-weight:400;color:var(--mute);font-size:15px}
+.num{width:32px;height:32px;border-radius:50%;background:var(--brown);color:var(--bg);display:grid;place-items:center;font-family:Fredoka,sans-serif}
+.part:hover{border-color:var(--brown)}
+table{width:100%;border-collapse:collapse;margin-bottom:22px;font-size:15px}
+th,td{text-align:left;padding:9px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:13px;color:var(--mute);font-weight:700}
+td.v{text-align:right;white-space:nowrap;font-weight:700}
+.notes{margin:0;padding-left:18px;color:var(--ink)}
+.notes li{margin-bottom:6px}
+.small{font-size:13px;color:var(--mute);margin-top:10px}
+@media(max-width:820px){.info{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){.cta{margin-left:0;width:100%}.stage{height:440px;border-radius:18px}table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mute)}}
+
+.info,.top,.hint{display:none}
+.band{max-width:none;padding:12px 16px}
+.wrap{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(300px,1fr);gap:14px;padding:12px 16px;height:100vh}
+.wrap>section.band{padding:0!important;margin:0;width:100%;display:flex;flex-direction:column}
+.wrap .stage{flex:1;height:auto;min-height:420px;transition:filter .8s}
+.stage canvas{transition:filter .8s}
+.stage.night canvas{filter:brightness(.38) saturate(.7)}
+.stage.alarm{box-shadow:0 0 0 5px #ef4444,0 0 40px #ef4444;animation:al .4s infinite alternate}
+@keyframes al{to{box-shadow:0 0 0 5px #7f1d1d,0 0 8px #7f1d1d}}
+.bar{display:none}
+.say{position:absolute;left:50%;top:52px;transform:translateX(-50%);width:min(88%,520px);margin:0;padding:10px 16px;border-radius:16px;background:#fff;color:#2a2018;font:600 17px/1.35 Fredoka,Nunito,sans-serif;text-align:center;box-shadow:0 8px 24px rgba(0,0,0,.25);z-index:3;transition:opacity .3s}
+.say:empty{opacity:0}
+.toast{position:absolute;right:14px;bottom:14px;max-width:300px;padding:12px 14px;border-radius:16px;background:#111827;color:#fff;z-index:4;transform:translateY(140%);transition:transform .45s cubic-bezier(.2,1.3,.4,1);font-size:14px}
+.toast.on{transform:none}
+.side{display:flex;flex-direction:column;gap:10px;overflow:auto}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:12px 14px}
+.card h3{margin:0 0 8px;font:600 15px Fredoka,Nunito,sans-serif;color:var(--brown)}
+.conn{font-weight:700;font-size:14px}
+.steps{display:flex;gap:4px;flex-wrap:wrap}
+.step{padding:6px 10px;border-radius:999px;border:1px solid var(--line);font-size:13px;font-weight:700;color:var(--mute);transition:all .25s}
+.step.on{background:var(--acc);border-color:var(--acc);color:#fff;transform:scale(1.08)}
+.chips{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.chip{border:1px solid var(--line);border-radius:12px;padding:6px;text-align:center;font-size:12px;color:var(--mute);transition:background .2s}
+.chip b{display:block;font-size:15px;color:var(--ink)}
+.chip.hot{background:#fde68a}.chip.hot,.chip.hot b{color:#422006}
+#cam{width:100%;height:230px;object-fit:contain;background:#000;border-radius:12px}
+.label{font-size:14px;margin:6px 0 0}
+@media(max-width:900px){.wrap{grid-template-columns:1fr;height:auto}}
+</style><script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script></head><body>
+
+<header class="band top">
+  <h1>Capybara parcel box</h1>
+  <p class="lede">A parcel box that eats your parcels. The mouth is the parcel slot, so every delivery is a little nom nom. The ESP-Mosaico sits in its tummy, held in its paws, with lights in the cheeks, mouth and the yuzu on its head.</p>
+</header>
+
+<div class="wrap">
+<section class="band" style="padding-top:12px">
+  <div class="stage night" id="stage">
+    <p class="say" id="say"></p>
+    <div class="toast" id="toast"></div>
+    <p class="status" id="status" aria-live="polite">Parcels eaten: 0</p>
+    <p class="hint">Drag to spin, scroll or pinch to zoom</p>
+  </div>
+  <div class="bar">
+    <div class="grp" role="group" aria-label="Camera view"><span class="lab">View</span>
+      <button data-view="front">Front</button><button data-view="side">Side</button><button data-view="back">Back</button><button data-view="top">Top</button>
+    </div>
+    <div class="grp" role="group" aria-label="Light mode"><span class="lab">Lights</span>
+      <button data-mode="off">Sleeping</button><button data-mode="welcome" aria-pressed="true">Someone near</button><button data-mode="nom">Nom nom</button>
+    </div>
+    <label class="spin"><input type="checkbox" id="spin" checked> Auto spin</label>
+    <button class="cta" id="feed">Drop a parcel</button>
+  </div>
+</section>
+
+<aside class="side">
+  <div class="card"><h3>CapyBox live twin</h3><div class="conn" id="conn">Connecting to the real board...</div></div>
+  <div class="card"><h3>Flow</h3><div class="steps" id="steps"></div></div>
+  <div class="card"><h3>Real sensors on the ESP-Mosaico</h3><div class="chips" id="chips"></div></div>
+  <div class="card"><h3>What the box camera sees</h3><img id="cam" alt="live camera"><p class="label" id="label">No label yet</p></div>
+</aside>
+</div>
+<section class="band info">
+  <div>
+    <h2>What goes where</h2>
+    <ol id="parts"></ol>
+  </div>
+  <div>
+    <h2>Sizes</h2>
+    <table class="stack"><thead><tr><th>Part</th><th>Size</th></tr></thead><tbody>
+      <tr><td>Whole box</td><td class="v">42 × 38 × 95 cm</td></tr>
+      <tr><td>Mouth opening</td><td class="v">30 × 11 cm</td></tr>
+      <tr><td>Tummy window</td><td class="v">17.5 × 8.5 cm</td></tr>
+      <tr><td>Parcel space inside</td><td class="v">about 38 × 34 × 50 cm</td></tr>
+      <tr><td>Back door</td><td class="v">28 × 44 cm</td></tr>
+    </tbody></table>
+    <h2>Lights</h2>
+    <table class="stack"><thead><tr><th>Mode</th><th>Trigger</th><th>What lights up</th></tr></thead><tbody>
+      <tr><td>Sleeping</td><td>Nobody around</td><td>All off, screen shows zzz</td></tr>
+      <tr><td>Someone near</td><td>PIR sensor sees movement</td><td>Tummy ring, soft cheeks, yuzu lamp, screen says hi</td></tr>
+      <tr><td>Nom nom</td><td>Switch on the mouth flap</td><td>Mouth light, cheeks and yuzu pulse, eyes turn happy</td></tr>
+    </tbody></table>
+    <h2>Build notes</h2>
+    <ul class="notes">
+      <li>The snout sticks out over the mouth like a little roof, so rain does not blow into the slot.</li>
+      <li>The flap only swings inward, and the two teeth sit in front of it as a stop.</li>
+      <li>Cut a hole in the acrylic window for the white PIR dome, since PIR cannot see through acrylic.</li>
+      <li>Add drain holes in the floor and a rubber seal around the tummy window for wet days.</li>
+    </ul>
+    <p class="small">Suggested sizes. The Mosaico stack is sized at roughly 15 × 6 cm from the photo, so measure yours before cutting the window.</p>
+  </div>
+</section>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+{
+const stage=document.getElementById('stage');
+const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
+const renderer=new THREE.WebGLRenderer({antialias:true,alpha:true,preserveDrawingBuffer:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+stage.prepend(renderer.domElement);
+const scene=new THREE.Scene();
+const cam=new THREE.PerspectiveCamera(32,1,1,1200);
+cam.position.set(100,82,125);
+const ctl=new THREE.OrbitControls(cam,renderer.domElement);
+ctl.target.set(0,50,0);ctl.enableDamping=true;ctl.dampingFactor=.08;ctl.minDistance=45;ctl.maxDistance=300;ctl.maxPolarAngle=Math.PI/2-.03;ctl.enablePan=false;
+ctl.autoRotate=!reduce;ctl.autoRotateSpeed=1.1;
+const spin=document.getElementById('spin');spin.checked=!reduce;
+spin.addEventListener('change',()=>{ctl.autoRotate=spin.checked});
+ctl.addEventListener('start',()=>{ctl.autoRotate=false;spin.checked=false;fly=null});
+
+scene.add(new THREE.HemisphereLight(0xfffaf2,0xc4b199,.78));
+const sun=new THREE.DirectionalLight(0xffffff,.82);sun.position.set(55,130,90);sun.castShadow=true;
+sun.shadow.mapSize.set(2048,2048);Object.assign(sun.shadow.camera,{left:-80,right:80,top:110,bottom:-60,near:20,far:400});sun.shadow.camera.updateProjectionMatrix();sun.shadow.bias=-.0006;sun.shadow.radius=4;
+scene.add(sun);
+const rim=new THREE.DirectionalLight(0xffe8d4,.32);rim.position.set(-90,60,-70);scene.add(rim);
+
+const mat=(c,o={})=>new THREE.MeshStandardMaterial(Object.assign({color:c,roughness:.72,metalness:0},o));
+const M={fur:mat(0xb27b50),dark:mat(0x83553a),snout:mat(0x9f6a45),nose:mat(0x4b2d1c,{roughness:.55}),belly:mat(0xeed8ba),
+ ink:mat(0x2b1a11,{roughness:.45}),earIn:mat(0x6a412a),tooth:mat(0xfffbf2,{roughness:.3}),
+ cheek:mat(0xf3a1a8,{emissive:0xff6f88,emissiveIntensity:0,roughness:.35}),
+ black:mat(0x161616,{roughness:.4}),pcb:mat(0x1f1b18,{roughness:.55}),gold:mat(0xd8b25a,{metalness:.65,roughness:.35}),
+ bezel:mat(0x3a271b,{roughness:.6}),orange:mat(0xff6a2b,{roughness:.5}),glass:mat(0x0a0a0a,{roughness:.08,metalness:.3}),
+ yuzu:mat(0xffa236,{emissive:0xff8a1a,emissiveIntensity:0,roughness:.55}),leaf:mat(0x5f9e4f),
+ ring:mat(0xf6efe4,{emissive:0xfff1d6,emissiveIntensity:0,roughness:.3}),
+ strip:mat(0x2a1a10,{emissive:0xffb766,emissiveIntensity:0}),
+ cavity:mat(0x170d07,{roughness:.95,emissive:0x7a3a10,emissiveIntensity:0}),
+ led:mat(0x444444,{emissive:0x7fd8ff,emissiveIntensity:0}),pir:mat(0xf4f4f2,{roughness:.25,transparent:true,opacity:.92}),
+ door:mat(0x9d6841),cable:mat(0xdedbd2,{roughness:.9}),grey:mat(0x3c3c3c),
+ cover:new THREE.MeshStandardMaterial({color:0xffffff,transparent:true,opacity:.1,roughness:.05}),
+ box:mat(0xc99a63,{roughness:.85}),tape:mat(0xe6cfa0,{roughness:.35}),paper:mat(0xffffff)};
+
+const W=42,D=38,H=95,B=5,Z=D/2;
+const rr=(w,h,r)=>{const s=new THREE.Shape(),x=-w/2,y=-h/2;s.moveTo(x+r,y);s.lineTo(x+w-r,y);s.quadraticCurveTo(x+w,y,x+w,y+r);s.lineTo(x+w,y+h-r);s.quadraticCurveTo(x+w,y+h,x+w-r,y+h);s.lineTo(x+r,y+h);s.quadraticCurveTo(x,y+h,x,y+h-r);s.lineTo(x,y+r);s.quadraticCurveTo(x,y,x+r,y);return s};
+const ext=(s,d,b=.3)=>new THREE.ExtrudeGeometry(s,{depth:d,bevelEnabled:b>0,bevelThickness:b,bevelSize:b,bevelSegments:4,curveSegments:20});
+const frame=(ow,oh,orad,iw,ih,irad)=>{const s=rr(ow,oh,orad);s.holes.push(rr(iw,ih,irad));return s};
+const SPH=new THREE.SphereGeometry(1,40,28);
+const box=new THREE.Group();scene.add(box);
+const add=(g,m,p=[0,0,0],s,r,par=box,sh=true)=>{const o=new THREE.Mesh(g,m);o.position.set(...p);if(s)o.scale.set(...s);if(r)o.rotation.set(...r);o.castShadow=sh;o.receiveShadow=true;par.add(o);return o};
+
+// ground
+const ground=new THREE.Mesh(new THREE.PlaneGeometry(800,800),new THREE.ShadowMaterial({opacity:.18}));ground.rotation.x=-Math.PI/2;ground.position.y=-1.2;ground.receiveShadow=true;scene.add(ground);
+const pad=new THREE.Mesh(new THREE.CylinderGeometry(46,48,1.2,72),mat(0xdcd5c7,{roughness:.95}));pad.position.y=-.6;pad.receiveShadow=true;scene.add(pad);
+
+// body
+const bg=ext(rr(W-2*B,D-2*B,9),H-2*B,B);bg.rotateX(-Math.PI/2);bg.translate(0,B,0);
+add(bg,M.fur);
+
+// head: ears, eyes, cheeks, snout, nose
+for(const s of[-1,1]){
+  add(SPH,M.dark,[s*12.5,94.6,6],[3.8,3.3,2.7]);
+  add(SPH,M.earIn,[s*12.5,94.8,8.4],[2.2,1.9,.7]);
+  add(SPH,M.cheek,[s*15.6,74.5,Z-.1],[3.4,2.2,.8]);
+}
+const eyeGeo=new THREE.TorusGeometry(2.3,.45,12,32,Math.PI);
+const eyesCalm=[],eyesHappy=[];
+for(const s of[-1,1]){
+  eyesCalm.push(add(eyeGeo,M.ink,[s*10,82.4,Z+.15],null,[0,0,Math.PI]));
+  const h=add(eyeGeo,M.ink,[s*10,80.6,Z+.15]);h.visible=false;eyesHappy.push(h);
+}
+add(SPH,M.snout,[0,70.8,Z-.2],[14,7.6,4.6]);
+add(SPH,M.nose,[0,73.4,Z+3.35],[5.2,2.5,1.4]);
+add(new THREE.CylinderGeometry(.28,.28,3.2,10),M.nose,[0,69.6,Z+4.35]);
+
+// mouth = parcel slot
+const MY=57,MW=30,MH=11;
+add(ext(frame(33.5,14.5,6.8,MW,MH,5),1,.4),M.dark,[0,MY,Z]);
+add(new THREE.ShapeGeometry(rr(MW+.6,MH+.6,5.2),20),M.cavity,[0,MY,Z+.06],null,null,box,false);
+add(new THREE.BoxGeometry(MW-5,.5,.4),M.strip,[0,MY+MH/2-.9,Z+.3],null,null,box,false);
+const flap=new THREE.Group();flap.position.set(0,MY+MH/2-.35,Z+.45);box.add(flap);
+const FW=MW-.9,FH=MH-.9;
+add(ext(rr(FW,FH,4.4),.5,.15),M.snout,[0,-FH/2,-.25],null,null,flap);
+const fc=document.createElement('canvas');fc.width=580;fc.height=210;
+const ftex=new THREE.CanvasTexture(fc);
+add(new THREE.PlaneGeometry(FW,FH),new THREE.MeshStandardMaterial({map:ftex,roughness:.7,transparent:true}),[0,-FH/2,.42],null,null,flap,false);
+for(const s of[-1,1]) add(ext(rr(2.4,3,.7),.6,.2),M.tooth,[s*1.35,MY+MH/2-1.3,Z+.95]);
+
+// tummy with ESP-Mosaico held by paws
+const TY=37;
+add(SPH,M.belly,[0,33,Z-.55],[15.5,19,1.2]);
+add(ext(frame(21.6,12.1,3.4,19.5,10,2.4),.4,.15),M.ring,[0,TY,Z+.35]);
+add(ext(rr(19,9.6,2.2),.7,.2),M.bezel,[0,TY,Z+.3]);
+const F=Z+1.2;
+add(new THREE.BoxGeometry(2.6,6.2,1.4),M.black,[-6.3,TY,F+.7]);
+add(new THREE.CylinderGeometry(1.15,1.15,.8,32),M.orange,[-6.3,TY+.5,F+1.7],null,[Math.PI/2,0,0]);
+add(new THREE.CylinderGeometry(.72,.72,.2,32),M.glass,[-6.3,TY+.5,F+2.15],null,[Math.PI/2,0,0]);
+add(new THREE.BoxGeometry(6.2,6.2,1.2),M.black,[-1.7,TY,F+.6]);
+const sc=document.createElement('canvas');sc.width=sc.height=256;
+const stex=new THREE.CanvasTexture(sc);
+add(new THREE.PlaneGeometry(5.4,5.4),new THREE.MeshBasicMaterial({map:stex}),[-1.7,TY,F+1.21],null,null,box,false);
+add(new THREE.BoxGeometry(6,5.8,.3),M.pcb,[4.6,TY,F+.15]);
+for(const y of[1.4,-1.4]) add(new THREE.BoxGeometry(1.7,1.7,.06),M.gold,[3.9,TY+y,F+.32]);
+const leds=[];for(let i=0;i<4;i++) leds.push(add(new THREE.BoxGeometry(.45,.45,.25),M.led,[2.05,TY-2.2+i*1.45,F+.4],null,null,box,false));
+add(new THREE.SphereGeometry(1.35,28,16,0,Math.PI*2,0,Math.PI/2),M.pir,[6.1,TY,F+.3],null,[Math.PI/2,0,0]);
+for(const y of[2.3,-2.3]) add(new THREE.CylinderGeometry(.35,.35,.9,16),M.pir,[6.9,TY+y,F+.6],null,[Math.PI/2,0,0]);
+add(new THREE.PlaneGeometry(19,9.6),M.cover,[0,TY,F+2.4],null,null,box,false);
+for(const s of[-1,1]){
+  add(SPH,M.dark,[s*9.2,31.6,Z+2],[3.2,2.4,2.2]);
+  for(const d of[-1.1,0,1.1]) add(SPH,M.earIn,[s*9.2+d,30.6,Z+3.75],[.55,.55,.5]);
+}
+
+// yuzu lamp on head
+add(new THREE.SphereGeometry(4.3,36,24),M.yuzu,[0,99,1.5]);
+add(new THREE.CylinderGeometry(.3,.35,1.3,8),M.leaf,[0,103.7,1.5]);
+add(SPH,M.leaf,[2.2,103.6,1.5],[2.8,.35,1.3],[0,0,.45]);
+const yLight=new THREE.PointLight(0xffa040,0,45);yLight.position.set(0,99,7);box.add(yLight);
+
+// feet
+for(const zs of[1,-1])for(const s of[-1,1]){
+  add(SPH,M.dark,[s*10,1.6,zs*(Z-.5)],[5.5,2.8,4.2]);
+  if(zs>0)for(const d of[-1.6,0,1.6]) add(SPH,M.earIn,[s*10+d,1.4,Z+3.4],[.8,.7,.6]);
+}
+
+// back: door, handle, lock, tail, power cable
+const back=new THREE.Group();back.position.z=-Z;back.rotation.y=Math.PI;box.add(back);
+add(ext(rr(28,44,3.2),.6,.25),M.door,[0,34,0],null,null,back);
+add(new THREE.CylinderGeometry(.7,.7,8,16),M.bezel,[0,50,2.6],null,[0,0,Math.PI/2],back);
+for(const x of[-3.6,3.6]) add(new THREE.BoxGeometry(1,1,2),M.bezel,[x,50,1.6],null,null,back);
+add(new THREE.CylinderGeometry(1,1,.5,24),M.gold,[-9,50,1.1],null,[Math.PI/2,0,0],back);
+add(new THREE.BoxGeometry(.3,1,.2),M.ink,[-9,50,1.4],null,null,back);
+const dc=document.createElement('canvas');dc.width=512;dc.height=128;
+const dtex=new THREE.CanvasTexture(dc);
+add(new THREE.PlaneGeometry(16,4),new THREE.MeshStandardMaterial({map:dtex,transparent:true,roughness:.7}),[0,42,.87],null,null,back,false);
+add(SPH,M.dark,[0,8,.4],[2.2,2.2,1.6],null,back);
+add(new THREE.CylinderGeometry(1.2,1.2,1.6,20),M.grey,[-13,5,.6],null,[Math.PI/2,0,0],back);
+const cv=new THREE.CatmullRomCurve3([new THREE.Vector3(13,5,-Z-1.2),new THREE.Vector3(13.4,3.4,-Z-4),new THREE.Vector3(15,.9,-Z-9),new THREE.Vector3(19,.5,-Z-20),new THREE.Vector3(24,.5,-Z-30)]);
+add(new THREE.TubeGeometry(cv,40,.45,10),M.cable);
+
+// parcel
+const parcel=new THREE.Group();scene.add(parcel);parcel.visible=false;
+add(new THREE.BoxGeometry(22,8,16),M.box,[0,0,0],null,null,parcel);
+add(new THREE.BoxGeometry(3.2,8.1,16.1),M.tape,[0,0,0],null,null,parcel);
+add(new THREE.PlaneGeometry(6,3.2),M.paper,[6,0,8.02],null,null,parcel,false);
+
+// textures drawn with the page font
+const font=(w,s)=>`${w} ${s}px Fredoka, Nunito, sans-serif`;
+function drawFlap(){const x=fc.getContext('2d');x.clearRect(0,0,580,210);
+  x.fillStyle='rgba(60,34,18,.35)';x.lineWidth=7;x.strokeStyle='rgba(60,34,18,.45)';x.lineCap='round';
+  x.beginPath();x.arc(290,40,250,Math.PI*.32,Math.PI*.68);x.stroke();
+  x.fillStyle='#f6e6cf';x.font=font(600,58);x.textAlign='center';x.textBaseline='middle';x.fillText('nom nom',290,128);ftex.needsUpdate=true}
+function drawDoor(){const x=dc.getContext('2d');x.clearRect(0,0,512,128);x.fillStyle='#f3e2c8';x.font=font(600,64);x.textAlign='center';x.textBaseline='middle';x.fillText('parcels out',256,66);dtex.needsUpdate=true}
+let mode='welcome',count=0;
+function drawScreen(){const x=sc.getContext('2d');x.fillStyle=mode==='off'?'#050807':'#10201b';x.fillRect(0,0,256,256);x.textAlign='center';x.textBaseline='middle';
+  if(mode==='off'){x.fillStyle='#34463f';x.font=font(600,70);x.fillText('z z z',128,128)}
+  else if(mode==='welcome'){x.fillStyle='#ffe9c9';x.font=font(600,96);x.fillText('hi!',128,104);x.fillStyle='#9fd9c3';x.font=font(500,36);x.fillText('feed me',128,186)}
+  else{x.fillStyle='#ff9fb0';x.font=font(600,72);x.fillText('nom',128,82);x.fillText('nom!',128,160);x.fillStyle='#9fd9c3';x.font=font(500,28);x.fillText('parcels: '+count,128,222)}
+  stex.needsUpdate=true}
+const S={off:{ring:0,cheek:0,yuzu:0,strip:0,led:0},welcome:{ring:.75,cheek:.3,yuzu:.5,strip:0,led:.7},nom:{ring:1,cheek:1,yuzu:1,strip:1.5,led:1}};
+const modeBtns=[...document.querySelectorAll('[data-mode]')];
+function setMode(m){mode=m;
+  M.ring.emissive.setHex(m==='nom'?0xff8fa8:0xfff1d6);
+  M.led.emissive.setHex(m==='nom'?0xff6f88:0x7fd8ff);
+  for(const e of eyesCalm)e.visible=m!=='nom';for(const e of eyesHappy)e.visible=m==='nom';
+  modeBtns.forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.mode===m)));drawScreen()}
+modeBtns.forEach(b=>b.addEventListener('click',()=>{if(!feed)setMode(b.dataset.mode)}));
+drawFlap();drawDoor();setMode('welcome');
+if(document.fonts)document.fonts.ready.then(()=>{drawFlap();drawDoor();drawScreen()});
+
+// camera moves
+const clock=new THREE.Clock();
+let fly=null;
+const V3=a=>new THREE.Vector3(...a);
+function flyTo(p,t){ctl.autoRotate=false;spin.checked=false;fly={t0:clock.getElapsedTime(),p0:cam.position.clone(),q0:ctl.target.clone(),p1:V3(p),q1:V3(t)}}
+const views={front:[[0,60,155],[0,50,0]],side:[[155,60,0],[0,50,0]],back:[[0,60,-155],[0,48,0]],top:[[85,155,100],[0,45,0]]};
+document.querySelectorAll('[data-view]').forEach(b=>b.addEventListener('click',()=>flyTo(...views[b.dataset.view])));
+const parts=[
+ ['Mouth (parcel slot)','A 30 × 11 cm opening with a flap that swings in. Push a parcel in and it drops into the body.',[30,64,78],[0,57,19]],
+ ['Front teeth','Two cute buck teeth that also stop the flap from swinging outward.',[14,64,42],[0,60,19]],
+ ['ESP-Mosaico tummy','Camera on the left, screen in the middle, sensor board with PIR on the right, behind a clear window.',[14,40,48],[0,37,20]],
+ ['Paws','Two little paws hold the tummy window, like the capybara holding its book.',[-22,34,50],[0,33,20]],
+ ['Cheek lights','Pink cheek covers with LEDs behind them. They blush when someone is near and pulse on a nom.',[-34,78,58],[-12,74,19]],
+ ['Yuzu lamp','The orange on its head is a beacon light you can see from the gate.',[30,112,52],[0,99,2]],
+ ['Back door','Lockable door at the back to take parcels out.',[26,42,-95],[0,34,-19]],
+ ['Power cable','USB-C for the Mosaico comes out through a sealed hole at the bottom back.',[46,18,-55],[13,4,-19]]];
+document.getElementById('parts').innerHTML=parts.map((p,i)=>`<li><button class="part" data-part="${i}"><span class="num">${i+1}</span><span><b>${p[0]}</b><span class="t">${p[1]}</span></span></button></li>`).join('');
+document.querySelectorAll('[data-part]').forEach(b=>b.addEventListener('click',()=>{const p=parts[+b.dataset.part];flyTo(p[2],p[3]);stage.scrollIntoView({behavior:reduce?'auto':'smooth',block:'center'})}));
+
+// feeding
+let feed=null;
+const statusEl=document.getElementById('status'),feedBtn=document.getElementById('feed');
+feedBtn.addEventListener('click',()=>{if(feed)return;feed={t0:clock.getElapsedTime(),ate:false};parcel.visible=true;parcel.position.set(0,MY,62);parcel.rotation.set(0,.12,0);setMode('welcome');feedBtn.disabled=true;flyTo([90,95,200],[0,52,10])});
+
+const cl=v=>Math.min(1,Math.max(0,v)),ease=k=>k<.5?2*k*k:1-((-2*k+2)**2)/2;
+function resize(){const w=stage.clientWidth,h=stage.clientHeight;renderer.setSize(w,h,false);cam.aspect=w/h;cam.updateProjectionMatrix()}
+const ro=new ResizeObserver(resize);ro.observe(stage);resize();
+
+function loop(){requestAnimationFrame(loop);const t=clock.getElapsedTime();
+  if(fly){const k=cl((t-fly.t0)/1);const e=ease(k);cam.position.lerpVectors(fly.p0,fly.p1,e);ctl.target.lerpVectors(fly.q0,fly.q1,e);if(k>=1)fly=null}
+  if(feed){const e=t-feed.t0;
+    parcel.position.z=62-52*ease(cl((e-.9)/1.5));parcel.rotation.y=.12*(1-cl((e-.9)/1));
+    const open=e<.9?0:e<1.4?ease((e-.9)/.5):e<2.5?1:e<2.9?1-ease((e-2.5)/.4):0;flap.rotation.x=open*1.3;
+    if(e>2.45){parcel.visible=false;if(!feed.ate){feed.ate=true;count++;setMode('nom');statusEl.textContent='Parcels eaten: '+count}}
+    const ch=e>2.5&&e<4.2?Math.abs(Math.sin((e-2.5)*9))*(1-(e-2.5)/1.7):0;box.scale.set(1+.012*ch,1-.03*ch,1+.012*ch);
+    if(e>6.2){feed=null;box.scale.set(1,1,1);setMode('welcome');feedBtn.disabled=false}}
+  const s=S[mode],pulse=mode==='nom'&&!reduce?.6+.4*Math.sin(t*7):1;
+  M.ring.emissiveIntensity=s.ring*pulse;M.cheek.emissiveIntensity=s.cheek*pulse;M.yuzu.emissiveIntensity=s.yuzu*pulse;
+  M.strip.emissiveIntensity=s.strip;M.cavity.emissiveIntensity=s.strip*.35;M.led.emissiveIntensity=s.led;yLight.intensity=s.yuzu*pulse*.9;
+  ctl.update();renderer.render(scene,cam)}
+loop();
+
+// ---------------- LIVE LINK to the real hardware ----------------
+const $=id=>document.getElementById(id);
+ctl.autoRotate=false;spin.checked=false;cam.position.set(75,92,235);ctl.target.set(0,52,0);
+let st=null,prevState='',lastSaid='',deliveries=-1,faceName='idle',toastTimer=0;
+const faces={};for(const n of['idle','hungry','chew','happy','angry','love']){const im=new Image();im.src='/faces/'+n+'.gif';im.onload=()=>drawScreen();faces[n]=im}
+
+// the tummy screen shows the same face and words as the real screen
+drawScreen=function(){const x=sc.getContext('2d'),ui=(st&&st.lastUi)||{};
+  x.fillStyle=ui.color||'#10201b';x.fillRect(0,0,256,256);x.textAlign='center';x.textBaseline='middle';
+  const im=faces[faceName];if(im&&im.complete&&im.naturalWidth){x.fillStyle='#fff4dc';x.fillRect(48,12,160,160);x.drawImage(im,48,12,160,160)}
+  x.fillStyle='#fff';x.font=font(600,30);x.fillText(String(ui.title||'zzz').slice(0,18),128,200,244);
+  x.font=font(500,18);x.fillText(String(ui.subtitle||'').slice(0,32),128,232,244);stex.needsUpdate=true};
+
+cam.fov=38;cam.updateProjectionMatrix();
+const lamp=new THREE.PointLight(0xfff1c9,0,260);lamp.position.set(0,125,70);scene.add(lamp);
+const STEPS=[['standby','Sleeping'],['wake','Greets'],['scan','Scanning'],['confirm','Label read'],['drop','Drop'],['done','Done'],['unlocked','Owner'],['alarm','Alarm']];
+$('steps').innerHTML=STEPS.map(([k,v])=>`<span class="step" data-k="${k}">${v}</span>`).join('');
+
+function enter(state){
+  const key=state==='mismatch'?'confirm':state;
+  document.querySelectorAll('.step').forEach(e=>e.classList.toggle('on',e.dataset.k===key));
+  const night=state==='standby';$('stage').classList.toggle('night',night);lamp.intensity=night?0:.75;
+  $('stage').classList.toggle('alarm',state==='alarm'||state==='mismatch');
+  if(state==='done'&&!feed){feedBtn.disabled=false;feedBtn.click();return}
+  if(feed)return;
+  parcel.visible=(state==='scan'&&!st.faceCheck)||state==='confirm'||state==='drop';
+  if(parcel.visible){parcel.position.set(0,state==='scan'?38:MY,state==='scan'?60:44);parcel.rotation.set(0,.12,0)}
+  if(state==='standby')flyTo([75,92,235],[0,52,0]);
+  if(state==='scan')flyTo([62,78,205],[0,50,8]);
+  if(state==='drop')flyTo([90,95,200],[0,52,10]);
+  setMode(night?'off':state==='unlocked'?'nom':'welcome');
+  M.cheek.color.setHex(state==='alarm'?0xff2a2a:0xf3a1a8);
+  if(state==='unlocked')flyTo([-60,90,-225],[0,50,0]);
+}
+
+async function poll(){
+  try{
+    const s=await(await fetch('/api/status',{cache:'no-store'})).json();st=s;
+    $('conn').textContent=(s.deviceOnline?'🟢 Real board connected':'🔴 Board offline')+' · Agora voice '+(s.agent.running?'live':'off');
+    const f=(s.lastUi&&s.lastUi.face)||'idle';if(f!==faceName)faceName=f;
+    if(s.state!==prevState){prevState=s.state;enter(s.state)}
+    drawScreen();
+    const top=s.spoken[0];
+    if(top&&top.t!==lastSaid){const first=!lastSaid;lastSaid=top.t;if(!first||Date.now()-Date.parse(top.t)<8000){$('say').textContent=top.text;clearTimeout(poll.q);poll.q=setTimeout(()=>$('say').textContent='',7000)}}
+    const k=s.sensors||{};
+    $('chips').innerHTML=[['Motion (PIR)',k.pir?'DETECTED':'clear',k.pir],['Light',k.light!=null?k.light+'%':'-',false],['Flap (IMU)',k.flap_open?'OPEN':'closed',k.flap_open],['Tilt',k.tilt_deg!=null?Math.round(k.tilt_deg)+'°':'-',false],['Shakes',k.shake_count??'-',s.state==='alarm'],['Mic',s.listening?'listening':'off',s.listening]].map(([n,v,h])=>`<div class="chip ${h?'hot':''}">${n}<b>${v}</b></div>`).join('');
+    const l=s.label;$('label').textContent=l?`${l.addressMatch?'✅':'❌'} ${l.courier||'Courier'} · ${l.recipientName||'?'} · ${l.address||''}`:(s.state==='scan'?'Reading the label...':'No label yet');
+    const d=await(await fetch('/api/deliveries',{cache:'no-store'})).json();
+    if(deliveries>=0&&d.length>deliveries){const n=d[d.length-1].recipientName?d[d.length-1]:d[0];$('toast').textContent=`🔔 Ding dong! A parcel for ${n.recipientName||'you'} has been delivered. It's in the CapyBox.`;$('toast').classList.add('on');clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('toast').classList.remove('on'),8000)}
+    deliveries=d.length;
+  }catch(e){$('conn').textContent='🔴 Server not reachable'}
+  setTimeout(poll,350);
+}
+// the 3D flap follows the real board's tilt sensor
+(function follow(){requestAnimationFrame(follow);if(!feed){const open=st&&st.sensors&&st.sensors.flap_open?1.2:0;flap.rotation.x+=(open-flap.rotation.x)*.2}})();
+(function camLoop(){const n=new Image();n.onload=()=>{$('cam').src=n.src;setTimeout(camLoop,500)};n.onerror=()=>setTimeout(camLoop,1500);n.src='/api/camera.jpg?t='+Date.now()})();
+poll();
+}
+</script>
+</body></html>

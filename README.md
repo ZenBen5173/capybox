@@ -26,6 +26,10 @@ In the box design, the capybara's mouth is the one-way drop slot and a locked ba
 
 **Edge cases handled:** the microphone only listens while the box is asking a question and only short answers count; walking away ends each step after a timeout; an unfinished drop saves no delivery; double taps save one delivery; riders scanning a parcel are never treated as intruders.
 
+## Live digital twin
+
+We don't have a physical enclosure yet, so `http://localhost:3000/sim.html` is a live 3D CapyBox driven by the **real ESP-Mosaico**: its sensors (PIR, light, tilt), screen, camera, flow state, Agora voice lines, label result and delivery notification appear on the model as they happen. The flap follows the board's tilt sensor.
+
 ## Architecture
 
 ```
