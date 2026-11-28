@@ -12,6 +12,8 @@
 #include <string.h>
 
 #include "bsp/esp_mosaico.h"
+#include "bsp/audio.h"
+#include "lwip/sockets.h"
 #include "driver/jpeg_encode.h"
 #include "esp_check.h"
 #include "esp_event.h"
@@ -436,6 +438,92 @@ static void preview_task(void *arg)
             bsp_display_unlock();
         }
         vTaskDelay(pdMS_TO_TICKS(50));
+    }
+}
+
+/* ---------------- speaker: 16 kHz mono PCM over TCP ---------------- */
+
+#define SPK_PORT      3333
+#define SPK_IN_BYTES  1024
+#define SPK_UPSAMPLE  3 /* 16 kHz -> 48 kHz codec rate */
+#define SPK_VOLUME    85
+
+static int16_t s_spk_out[(SPK_IN_BYTES / 2) * SPK_UPSAMPLE * 2];
+
+static void spk_play(esp_codec_dev_handle_t spk, const int16_t *in, int samples)
+{
+    static int16_t prev;
+    int n = 0;
+    for (int i = 0; i < samples; i++) {
+        for (int k = 1; k <= SPK_UPSAMPLE; k++) {
+            const int16_t v = (int16_t)(prev + (in[i] - prev) * k / SPK_UPSAMPLE);
+            s_spk_out[n++] = v; /* left */
+            s_spk_out[n++] = v; /* right */
+        }
+        prev = in[i];
+    }
+    esp_codec_dev_write(spk, s_spk_out, n * (int)sizeof(int16_t));
+}
+
+static void speaker_task(void *arg)
+{
+    (void)arg;
+    esp_codec_dev_handle_t spk = bsp_audio_codec_speaker_init();
+    esp_codec_dev_sample_info_t info = {.sample_rate = 48000, .bits_per_sample = 16, .channel = 2};
+    if (!spk || esp_codec_dev_open(spk, &info) != ESP_CODEC_DEV_OK) {
+        ESP_LOGE(TAG, "Speaker unavailable");
+        vTaskDelete(NULL);
+    }
+    esp_codec_dev_set_out_vol(spk, SPK_VOLUME);
+
+    /* two short beeps at boot = speaker works */
+    static int16_t in[SPK_IN_BYTES / 2];
+    for (int beep = 0; beep < 2; beep++) {
+        for (int block = 0; block < 5; block++) {
+            for (int i = 0; i < SPK_IN_BYTES / 2; i++) {
+                in[i] = ((i / (beep ? 6 : 9)) & 1) ? 6000 : -6000;
+            }
+            spk_play(spk, in, SPK_IN_BYTES / 2);
+        }
+        memset(in, 0, sizeof(in));
+        spk_play(spk, in, SPK_IN_BYTES / 2);
+    }
+
+    vTaskDelay(pdMS_TO_TICKS(3000)); /* let the network stack start */
+    const int server = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    struct sockaddr_in addr = {.sin_family = AF_INET, .sin_port = htons(SPK_PORT), .sin_addr.s_addr = htonl(INADDR_ANY)};
+    const int yes = 1;
+    setsockopt(server, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes));
+    if (server < 0 || bind(server, (struct sockaddr *)&addr, sizeof(addr)) != 0 || listen(server, 1) != 0) {
+        ESP_LOGE(TAG, "Speaker socket failed");
+        vTaskDelete(NULL);
+    }
+    while (true) {
+        const int client = accept(server, NULL, NULL);
+        if (client < 0) {
+            vTaskDelay(pdMS_TO_TICKS(200));
+            continue;
+        }
+        const struct timeval tv = {.tv_sec = 60};
+        setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+        uint8_t *bytes = (uint8_t *)in;
+        int have = 0;
+        while (true) {
+            const int got = recv(client, bytes + have, SPK_IN_BYTES - have, 0);
+            if (got <= 0) {
+                break;
+            }
+            have += got;
+            const int whole = have & ~1;
+            if (whole) {
+                spk_play(spk, in, whole / 2);
+                if (have > whole) {
+                    bytes[0] = bytes[whole];
+                }
+                have -= whole;
+            }
+        }
+        close(client);
     }
 }
 
@@ -995,6 +1083,7 @@ void app_main(void)
         xTaskCreate(preview_task, "preview", 4096, NULL, 3, NULL);
     }
     ai_button_init();
+    xTaskCreate(speaker_task, "speaker", 6144, NULL, 6, NULL);
     xTaskCreate(motor_task, "motor", 3072, NULL, 4, NULL);
     xTaskCreate(imu_task, "imu", 4096, NULL, 5, NULL);
     xTaskCreate(interact_task, "interact", 4096, NULL, 5, NULL);

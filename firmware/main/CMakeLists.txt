@@ -23,5 +23,6 @@ idf_component_register(
         esp_event
         esp_timer
         esp_driver_jpeg
+        lwip
 )
 

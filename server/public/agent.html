@@ -66,6 +66,44 @@ function onStream(_uid, data) {
   } catch (e) { /* ignore non-transcript messages */ }
 }
 
+// Send the agent's voice to the speaker on the box. The laptop stays silent while that works,
+// and the mic is muted while the box talks so it never hears (and answers) itself.
+let relay = null, outbox = [], sending = false, boardOk = false, soundAt = 0, heardAt = 0;
+function toBoard(track) {
+  relay?.close();
+  relay = new AudioContext({ sampleRate: 16000 });
+  relay.resume();
+  const src = relay.createMediaStreamSource(new MediaStream([track.getMediaStreamTrack()]));
+  const proc = relay.createScriptProcessor(1024, 1, 1);
+  const mute = relay.createGain(); mute.gain.value = 0;
+  src.connect(proc); proc.connect(mute); mute.connect(relay.destination);
+  proc.onaudioprocess = (e) => {
+    const f = e.inputBuffer.getChannelData(0), pcm = new Int16Array(f.length);
+    let peak = 0;
+    for (let i = 0; i < f.length; i++) { const v = Math.max(-1, Math.min(1, f[i])); pcm[i] = v * 32767; peak = Math.max(peak, Math.abs(v)); }
+    const now = performance.now();
+    if (peak > 0.01) soundAt = now;
+    if (peak > 0.02) heardAt = now;
+    mic?.setVolume(now - heardAt < 1300 ? 0 : 100);
+    if (now - soundAt < 500) { outbox.push(pcm); flush(); }
+  };
+  fetch('/api/speaker', { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: new Int16Array(160) });
+  const level = setInterval(() => { if (relay.state === 'closed') return clearInterval(level); track.setVolume(boardOk ? 0 : 100); }, 500);
+}
+async function flush() {
+  if (sending) return;
+  sending = true;
+  while (outbox.length) {
+    const blob = new Blob(outbox.splice(0));
+    try {
+      const r = await fetch('/api/speaker', { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: blob });
+      boardOk = !!(await r.json()).board;
+    } catch { boardOk = false; }
+  }
+  sending = false;
+}
+document.addEventListener('click', () => relay?.resume());
+
 async function start() {
   $('btn').disabled = true; status('Starting agent…');
   const r = await fetch('/api/agent/start', { method: 'POST' });
@@ -81,6 +119,7 @@ async function start() {
     await client.subscribe(user, type);
     if (type === 'audio') {
       user.audioTrack.play();
+      toBoard(user.audioTrack);
       add('sys', 'Parcel Muncher joined');
       clearInterval(level);
       level = setInterval(() => { const v = user.audioTrack.getVolumeLevel?.() || 0; $('orb').style.transform = `scale(${1 + v * 0.35})`; }, 80);

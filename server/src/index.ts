@@ -6,6 +6,7 @@ import * as device from "./device.js";
 import * as boxm from "./box.js";
 import { box } from "./box.js";
 import * as agora from "./agora.js";
+import * as speaker from "./speaker.js";
 import { warmUp } from "./vision.js";
 
 const app = express();
@@ -94,6 +95,9 @@ app.post("/api/demo/face-ok", wrap(() => boxm.unlock("owner_face_unlock")));
 app.post("/api/demo/face-fail", wrap(() => boxm.demoFaceFail()));
 app.post("/api/demo/tamper", wrap(() => boxm.alarm("tamper", "Box shaken or forced while locked (demo)")));
 app.post("/api/demo/reset", wrap(() => boxm.toStandby()));
+
+// the voice page forwards the agent's audio here, we pass it on to the board speaker
+app.post("/api/speaker", express.raw({ type: "application/octet-stream", limit: "1mb" }), wrap((req) => ({ board: speaker.play(req.body as Buffer) })));
 
 // agora
 app.get("/api/agent/token", wrap(() => agora.webJoinInfo()));
