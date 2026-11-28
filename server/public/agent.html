@@ -67,6 +67,10 @@ async function start() {
   const j = await r.json();
   if (!r.ok) { status('Error: ' + j.error); $('btn').disabled = false; return; }
   window.AGENT_UID = j.agentUid;
+  // Drop any half-open earlier join, otherwise the same uid conflicts with itself.
+  try { mic?.close(); await client?.leave(); } catch {}
+  mic = null;
+  AgoraRTC.onAutoplayFailed = () => { status('Click anywhere to turn sound on'); };
   client = AgoraRTC.createClient({ mode: 'rtc', codec: 'vp8' });
   client.on('user-published', async (user, type) => {
     await client.subscribe(user, type);
@@ -80,11 +84,15 @@ async function start() {
   client.on('user-left', () => add('sys', 'Agent left'));
   client.on('stream-message', onStream);
   await client.join(j.appId, j.channel, j.token, j.uid);
-  mic = await AgoraRTC.createMicrophoneAudioTrack({ AEC: true, ANS: true, AGC: true });
-  await client.publish([mic]);
+  let micError = '';
+  try {
+    mic = await AgoraRTC.createMicrophoneAudioTrack({ AEC: true, ANS: true, AGC: true });
+    await client.publish([mic]);
+  } catch (e) { micError = e.code || e.message; }   // still play the agent's voice
   live = true; $('orb').classList.add('live');
   $('btn').textContent = 'Stop voice'; $('btn').classList.add('stop'); $('btn').disabled = false;
-  status(`Live in channel "${j.channel}" — talk to the box`);
+  status(micError ? `Listening only, microphone failed (${micError}). Open this page in Chrome and allow the mic.`
+                  : `Live in channel "${j.channel}" — talk to the box`);
 }
 
 async function stop() {
