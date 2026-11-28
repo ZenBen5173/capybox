@@ -76,9 +76,9 @@ setInterval(async () => {
 let relay = null, outbox = [], sending = false, boardOk = false, soundAt = 0, heardAt = 0, loudest = 0, frames = 0;
 // tell the server (its log) what the relay is doing, and tell the person if a click is needed
 setInterval(() => {
-  if (!relay) return;
-  if (relay.state === 'suspended') { relay.resume(); status('CLICK anywhere on this page to turn on the box speaker'); }
-  fetch('/api/relay-state', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ audio: relay.state, frames, loudest: +loudest.toFixed(3), boardOk }) }).catch(() => {});
+  if (!live && !relay) return; // report in while joined, even before the agent has spoken
+  if (relay?.state === 'suspended') { relay.resume(); status('CLICK anywhere on this page to turn on the box speaker'); }
+  fetch('/api/relay-state', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ audio: relay?.state ?? 'waiting', frames, loudest: +loudest.toFixed(3), boardOk }) }).catch(() => {});
   loudest = 0; frames = 0;
 }, 5000);
 function toBoard(track) {
