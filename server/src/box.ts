@@ -370,10 +370,18 @@ export function startLoops() {
   const poll = async () => {
     try {
       const s = await device.getState();
+      // reconnected or restarted: the board is showing its own defaults (lamp on), so send ours again
+      const resync = !box.deviceOnline || (s.uptime_ms ?? 0) < (box.sensors?.uptime_ms ?? 0);
       if (!box.deviceOnline) log("device online");
       box.deviceOnline = true;
       box.deviceError = "";
       onSensors(s);
+      if (resync && device.lastUi) {
+        const last = device.lastUi;
+        const lamp = wantsLamp ? (isDark() ? "#ffffff" : "off") : (last.led ?? "off");
+        void device.postUi({ ...last, led: lamp, vibrate_ms: 0 });
+        log(`board resynced, lamp ${lamp} (light ${s.light}%)`);
+      }
     } catch (e) {
       if (box.deviceOnline) log("device offline");
       box.deviceOnline = false;

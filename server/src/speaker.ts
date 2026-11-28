@@ -31,7 +31,24 @@ function connect() {
 }
 
 /** Returns true when the board took the audio. */
+// Logs each stretch of real speech, so "did it say that twice?" can be answered from the log.
+let burstFrom = 0, burstLast = 0;
+let burstTimer: NodeJS.Timeout | null = null;
+function noteSpeech(pcm: Buffer) {
+  let peak = 0;
+  for (let i = 0; i + 1 < pcm.length; i += 8) peak = Math.max(peak, Math.abs(pcm.readInt16LE(i)));
+  if (peak < 700) return;
+  burstLast = Date.now();
+  burstFrom ||= burstLast;
+  if (burstTimer) clearTimeout(burstTimer);
+  burstTimer = setTimeout(() => {
+    console.log(`[speech] ${new Date(burstFrom).toTimeString().slice(0, 8)} spoke for ${((burstLast - burstFrom) / 1000).toFixed(1)} s`);
+    burstFrom = 0;
+  }, 1200);
+}
+
 export function play(pcm: Buffer): boolean {
+  noteSpeech(pcm);
   connect();
   if (!sock || !connected) return false;
   if (sock.writableLength < MAX_BACKLOG) sock.write(pcm);
