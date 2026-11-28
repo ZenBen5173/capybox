@@ -17,7 +17,7 @@ const s = {
   pir: false, light: 60, light_raw: 2400, tilt_deg: 0, flap_open: false,
   shake: false, shake_count: 0,
   buttons: { left: false, right: false, ai: false }, ai_presses: 0,
-  camera: true, interaction: true,
+  camera: true, interaction: true, ip: "127.0.0.1",
 };
 const start = Date.now();
 let image = "scene";

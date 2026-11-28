@@ -5,17 +5,26 @@ import { config } from "./config.js";
 const PORT = 3333;
 const MAX_BACKLOG = 96_000; // 3 s: drop audio rather than fall further behind
 let sock: net.Socket | null = null;
+let sockHost = "";
 let connected = false;
 let lastTry = 0;
 let lastLog = 0;
 
 function connect() {
+  const host = new URL(config.deviceUrl).hostname;
+  if (sock && sockHost !== host) { // the board moved: drop the old connection
+    sock.destroy();
+    sock = null;
+    connected = false;
+    lastTry = 0;
+  }
   if (sock || Date.now() - lastTry < 1500) return;
   lastTry = Date.now();
-  const s = net.connect({ host: new URL(config.deviceUrl).hostname, port: PORT });
+  const s = net.connect({ host, port: PORT });
   sock = s;
+  sockHost = host;
   s.setNoDelay(true);
-  s.on("connect", () => { connected = true; console.log("[speaker] connected to board"); });
+  s.on("connect", () => { if (sock !== s) return; connected = true; console.log("[speaker] connected to board"); });
   const gone = () => { if (sock === s) { sock = null; connected = false; } s.destroy(); };
   s.on("error", gone);
   s.on("close", gone);
@@ -33,4 +42,4 @@ export function play(pcm: Buffer): boolean {
   return true;
 }
 
-setInterval(() => { if (connected && sock) sock.write(Buffer.alloc(320)); else connect(); }, 15000).unref();
+setInterval(() => { connect(); if (connected && sock) sock.write(Buffer.alloc(320)); }, 15000).unref();

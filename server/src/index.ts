@@ -9,6 +9,7 @@ import * as agora from "./agora.js";
 import * as speaker from "./speaker.js";
 import { startVoiceHost, voiceHeartbeat } from "./voicehost.js";
 import { warmUp } from "./vision.js";
+import { startDiscovery } from "./discover.js";
 
 const app = express();
 app.use(express.json({ limit: "10mb" }));
@@ -130,5 +131,6 @@ app.listen(config.port, () => {
   console.log(`Parcel box server: http://localhost:${config.port}  (agent page: /agent)`);
   console.log(`Device: ${config.deviceUrl} | Agora: ${agora.agoraConfigured() ? "configured" : "NOT configured"}`);
   boxm.startLoops();
+  startDiscovery(() => box.deviceOnline);
   warmUp();
 });
