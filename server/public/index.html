@@ -35,6 +35,8 @@
   .screen { border-radius: 50%; width: 180px; height: 180px; margin: 12px auto; display: grid; place-content: center; text-align: center; padding: 18px;
             background: #1f2937; color: #fff; transition: background .4s; box-shadow: inset 0 0 0 6px rgba(255,255,255,.08); }
   .screen svg { width: 84px; height: 56px; margin: 0 auto 4px; display: block; }
+  .screen { width: 240px; height: 240px; padding: 10px; overflow: hidden; }
+  .screen img.gif { width: 140px; height: 140px; border-radius: 50%; object-fit: cover; margin: 0 auto 6px; display: block; }
   .screen svg .chew { animation: chew .35s ease-in-out infinite alternate; transform-origin: 50% 70%; }
   @keyframes chew { to { transform: scaleY(.35); } }
   .screen b { display: block; font-size: 16px; } .screen small { opacity: .85; font-size: 12px; }
@@ -167,7 +169,13 @@ async function refresh() {
     $('addr').textContent = st.household.address;
     const ui = st.lastUi || {};
     $('screen').style.background = ui.color || '#1f2937';
-    $('screen').innerHTML = `${faceSvg(ui.face)}<b>${esc(ui.title || '—')}</b><small>${esc(ui.subtitle || '')}</small>`;
+    const face = ['idle','hungry','chew','happy','angry','love'].includes(ui.face) ? ui.face : 'idle';
+    if ($('screen').dataset.face !== face) {
+      $('screen').dataset.face = face;
+      $('screen').innerHTML = `<img class="gif" src="/faces/${face}.gif" alt="${face}"><b></b><small></small>`;
+    }
+    $('screen').querySelector('b').textContent = ui.title || '—';
+    $('screen').querySelector('small').textContent = ui.subtitle || '';
     const s = st.sensors;
     $('sensors').innerHTML = s ? [['PIR', s.pir ? 'motion' : 'clear'], ['Light', s.light + '%'], ['Flap', s.flap_open ? 'open' : 'closed'], ['Tilt', (+s.tilt_deg).toFixed(0) + '°'], ['Shakes', s.shake_count], ['Camera', s.camera ? 'ok' : '—']]
       .map(([k, v]) => `<div class="sensor">${k}<b>${esc(v)}</b></div>`).join('') : `<div class="sensor" style="grid-column:1/-1">Device offline · ${esc(st.deviceUrl)}</div>`;
