@@ -7,6 +7,7 @@ import * as boxm from "./box.js";
 import { box } from "./box.js";
 import * as agora from "./agora.js";
 import * as speaker from "./speaker.js";
+import { startVoiceHost, voiceHeartbeat } from "./voicehost.js";
 import { warmUp } from "./vision.js";
 
 const app = express();
@@ -101,6 +102,7 @@ app.post("/api/speaker", express.raw({ type: "application/octet-stream", limit: 
 
 let lastRelay = "";
 app.post("/api/relay-state", wrap((req) => {
+  voiceHeartbeat();
   const b = req.body ?? {};
   const line = `audio=${b.audio} frames=${b.frames > 0 ? "flowing" : "none"} sound=${b.loudest > 0.01 ? "yes" : "no"} board=${b.boardOk}`;
   if (line !== lastRelay) console.log("[relay]", (lastRelay = line));
@@ -113,6 +115,7 @@ app.post("/api/agent/stop", wrap(() => agora.stopAgent()));
 app.post("/api/agent/say", wrap(async (req) => { await agora.say(String(req.body?.text ?? "")); }));
 
 app.listen(config.port, () => {
+  startVoiceHost(Number(config.port));
   console.log(`Parcel box server: http://localhost:${config.port}  (agent page: /agent)`);
   console.log(`Device: ${config.deviceUrl} | Agora: ${agora.agoraConfigured() ? "configured" : "NOT configured"}`);
   boxm.startLoops();
