@@ -49,6 +49,7 @@ app.get("/api/events", wrap(() => db.events));
 // owner actions
 app.post("/api/unlock", wrap(() => boxm.unlock("owner_phone_unlock")));
 app.post("/api/lock", wrap(() => boxm.lock()));
+app.post("/api/scan", wrap(() => boxm.startScan()));
 app.post("/api/calibrate", wrap(async () => ({ ok: await device.calibrate() })));
 app.post("/api/owner/register-face", wrap(async (req) => {
   // body.imageBase64 (optional upload) else snapshot from the device camera

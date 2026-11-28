@@ -67,9 +67,18 @@ export function toStandby() {
 export function wake() {
   if (box.state !== "standby") return;
   setState("wake");
-  ui({ screen: "wake", face: "hungry", title: "Feed me!", subtitle: "Parcel drop here / Letak bungkusan di sini", color: BLUE, led: "auto" });
-  void say("Ooh, is that for me? Show me the delivery label first, I'm starving!");
-  after(1500, () => toScan());
+  showReady();
+  void say("Ooh, is that for me? Hold your delivery label to my camera, then press the button when you're ready!");
+}
+
+function showReady() {
+  ui({ screen: "wake", face: "hungry", title: "Feed me!", subtitle: "Hold label, then press button / Tekan butang", color: BLUE, led: "auto" });
+}
+
+/** Manual scan trigger: board button (AI / touch) or the web button. */
+export function startScan() {
+  if (!["standby", "wake", "mismatch", "scan"].includes(box.state)) return;
+  toScan();
 }
 
 function toScan() {
@@ -95,7 +104,7 @@ export async function onLabel(l: LabelResult, labelPhotoUrl?: string) {
     setState("mismatch");
     ui({ screen: "mismatch", face: "angry", title: "Bleh! Not my food", subtitle: `I live at ${db.household.address}`, color: AMBER, led: AMBER, vibrate_ms: 300 });
     void say(`Bleh! That's not my food. This label is for a different address. I live at ${db.household.address}, please check it lah.`);
-    after(10000, () => box.state === "mismatch" && toScan());
+    after(10000, () => { if (box.state === "mismatch") { setState("wake"); showReady(); } });
   }
 }
 
@@ -243,6 +252,16 @@ function onSensors(s: DeviceState) {
 
   // PIR wake
   if (box.state === "standby" && s.pir && !prev?.pir) wake();
+
+  // a fresh press of the AI button or either touch button starts the scan
+  const pressed = !!prev && (
+    (s.ai_presses ?? 0) > (prev.ai_presses ?? 0) ||
+    (!!s.buttons?.left && !prev.buttons?.left) ||
+    (!!s.buttons?.right && !prev.buttons?.right));
+  if (pressed && (box.state === "standby" || box.state === "wake")) startScan();
+
+  // ready screen: give up if nobody is around for 60 s
+  if (box.state === "wake" && !s.pir && now - box.since > 60000) toStandby();
 
   // scan timeout: nobody around for 30 s
   if (box.state === "scan" && !s.pir && now - box.since > 30000) toStandby();
