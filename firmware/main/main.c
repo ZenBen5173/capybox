@@ -42,6 +42,17 @@ static const char *TAG = "parcel_box";
 #define SHAKE_DELTA_G    1.6f
 #define IMU_PERIOD_MS    40
 
+#define UI_BG            0xFFF4DC /* must match the flattened background of the face GIFs */
+#define UI_TEXT          0x3B2416 /* dark brown */
+#define UI_TEXT_MUTED    0x8A6F5C
+#define UI_ALERT         0xB91C1C
+#define TEXT_Y_GIF       268 /* title top below the 240 px GIF */
+#define TEXT_Y_TALL      302 /* title top below the camera preview / drawn face */
+
+#define NET_NO_IP_US     (15 * 1000000LL) /* no IP within this -> other network */
+#define NET_NO_LAPTOP_US (25 * 1000000LL) /* IP but no GET /state within this -> other network */
+#define NET_LOST_US      (60 * 1000000LL) /* laptop silent this long -> search again */
+
 /* ---------------- shared state ---------------- */
 
 typedef enum { LED_MODE_OFF = 0, LED_MODE_COLOR, LED_MODE_FLASH_RED, LED_MODE_AUTO } led_mode_t;
@@ -79,12 +90,33 @@ static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
 
 static atomic_bool s_calibrate_req;
 static atomic_bool s_led_dirty;
+static atomic_bool s_reconnect_req; /* set on Wi-Fi disconnect, handled by wifi_manager_task */
+static atomic_int s_net;            /* index into s_nets */
+static int64_t s_last_state_us;     /* last GET /state, guarded by s_lock */
+
+typedef struct {
+    const char *ssid;
+    const char *password;
+} wifi_net_t;
+
+static const wifi_net_t s_nets[2] = {
+    {CONFIG_PARCEL_WIFI_SSID, CONFIG_PARCEL_WIFI_PASSWORD},
+    {CONFIG_PARCEL_WIFI_SSID2, CONFIG_PARCEL_WIFI_PASSWORD2},
+};
+
+/* Short name for the screen. The fallback is the phone hotspot. */
+static const char *net_name(int i)
+{
+    return i == 0 ? CONFIG_PARCEL_WIFI_SSID : "hotspot";
+}
 
 /* ---------------- UI ---------------- */
 
 static lv_obj_t *s_title;
 static lv_obj_t *s_subtitle;
 static lv_obj_t *s_status;
+static lv_obj_t *s_alert_frame; /* thin red border for the alarm / angry state */
+static bool s_ui_owned;         /* POST /ui set the screen; guarded by the display lock */
 
 static lv_obj_t *s_btn_yes, *s_btn_yes_label, *s_btn_no;
 static lv_obj_t *s_pv_img;
@@ -107,11 +139,11 @@ static void touch_btn_cb(lv_event_t *e)
 static lv_obj_t *make_touch_btn(lv_obj_t *parent, const char *text, uint32_t color, bool is_no, lv_obj_t **label_out)
 {
     lv_obj_t *b = lv_button_create(parent);
-    lv_obj_set_size(b, 190, 66);
-    lv_obj_set_style_radius(b, 33, 0);
+    lv_obj_set_size(b, 190, 62);
+    lv_obj_set_style_radius(b, 31, 0);
     lv_obj_set_style_bg_color(b, lv_color_hex(color), 0);
     lv_obj_set_style_border_width(b, 3, 0);
-    lv_obj_set_style_border_color(b, lv_color_hex(0xFFFFFF), 0);
+    lv_obj_set_style_border_color(b, lv_color_hex(UI_TEXT), 0);
     lv_obj_t *l = lv_label_create(b);
     lv_obj_set_style_text_font(l, &lv_font_montserrat_28, 0);
     lv_obj_set_style_text_color(l, lv_color_hex(0xFFFFFF), 0);
@@ -125,6 +157,27 @@ static lv_obj_t *make_touch_btn(lv_obj_t *parent, const char *text, uint32_t col
     return b;
 }
 
+/* Text sits higher under the GIF; lower when the preview or drawn face needs the room.
+ * Caller must hold display lock. */
+static void ui_layout(void)
+{
+    const bool tall = atomic_load(&s_preview_on) || !face_is_gif();
+    lv_obj_align(s_title, LV_ALIGN_TOP_MID, 0, tall ? TEXT_Y_TALL : TEXT_Y_GIF);
+    lv_obj_align_to(s_subtitle, s_title, LV_ALIGN_OUT_BOTTOM_MID, 0, tall ? 4 : 8);
+}
+
+/* The background stays cream; alarm only adds a red frame and red title.
+ * Caller must hold display lock. */
+static void ui_alert(bool on)
+{
+    lv_obj_set_style_text_color(s_title, lv_color_hex(on ? UI_ALERT : UI_TEXT), 0);
+    if (on) {
+        lv_obj_remove_flag(s_alert_frame, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        lv_obj_add_flag(s_alert_frame, LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
 /* Caller must hold display lock. */
 static void ui_mode(const char *screen)
 {
@@ -135,13 +188,13 @@ static void ui_mode(const char *screen)
     lv_obj_add_flag(s_btn_no, LV_OBJ_FLAG_HIDDEN);
     if (ask) {
         lv_label_set_text(s_btn_yes_label, "YES!");
-        lv_obj_align(s_btn_yes, LV_ALIGN_BOTTOM_MID, -105, -36);
-        lv_obj_align(s_btn_no, LV_ALIGN_BOTTOM_MID, 105, -36);
+        lv_obj_align(s_btn_yes, LV_ALIGN_BOTTOM_MID, -105, -34);
+        lv_obj_align(s_btn_no, LV_ALIGN_BOTTOM_MID, 105, -34);
         lv_obj_remove_flag(s_btn_yes, LV_OBJ_FLAG_HIDDEN);
         lv_obj_remove_flag(s_btn_no, LV_OBJ_FLAG_HIDDEN);
     } else if (drop) {
         lv_label_set_text(s_btn_yes_label, "DONE");
-        lv_obj_align(s_btn_yes, LV_ALIGN_BOTTOM_MID, 0, -36);
+        lv_obj_align(s_btn_yes, LV_ALIGN_BOTTOM_MID, 0, -34);
         lv_obj_remove_flag(s_btn_yes, LV_OBJ_FLAG_HIDDEN);
     }
     atomic_store(&s_preview_on, scan);
@@ -154,7 +207,7 @@ static void ui_create(void)
 {
     lv_obj_t *scr = lv_screen_active();
     lv_obj_remove_flag(scr, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_set_style_bg_color(scr, lv_color_hex(0x0F172A), 0);
+    lv_obj_set_style_bg_color(scr, lv_color_hex(UI_BG), 0);
     lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, 0);
     face_create(scr);
 
@@ -163,37 +216,46 @@ static void ui_create(void)
     lv_label_set_long_mode(s_title, LV_LABEL_LONG_WRAP);
     lv_obj_set_style_text_align(s_title, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_style_text_font(s_title, &lv_font_montserrat_28, 0);
-    lv_obj_set_style_text_color(s_title, lv_color_hex(0xFFFFFF), 0);
+    lv_obj_set_style_text_color(s_title, lv_color_hex(UI_TEXT), 0);
     lv_label_set_text(s_title, "Parcel Box");
-    lv_obj_align(s_title, LV_ALIGN_TOP_MID, 0, 302);
 
     s_subtitle = lv_label_create(scr);
     lv_obj_set_width(s_subtitle, 420);
     lv_label_set_long_mode(s_subtitle, LV_LABEL_LONG_WRAP);
     lv_obj_set_style_text_align(s_subtitle, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_style_text_font(s_subtitle, &lv_font_montserrat_20, 0);
-    lv_obj_set_style_text_color(s_subtitle, lv_color_hex(0xFFFFFF), 0);
+    lv_obj_set_style_text_color(s_subtitle, lv_color_hex(UI_TEXT), 0);
     lv_label_set_text(s_subtitle, "Connecting Wi-Fi...");
-    lv_obj_align_to(s_subtitle, s_title, LV_ALIGN_OUT_BOTTOM_MID, 0, 8);
 
     s_status = lv_label_create(scr);
     lv_obj_set_width(s_status, 440);
     lv_obj_set_style_text_align(s_status, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_style_text_font(s_status, &lv_font_montserrat_14, 0);
-    lv_obj_set_style_text_color(s_status, lv_color_hex(0xFFFFFF), 0);
-    lv_obj_set_style_text_opa(s_status, LV_OPA_80, 0);
+    lv_obj_set_style_text_color(s_status, lv_color_hex(UI_TEXT_MUTED), 0);
     lv_label_set_text(s_status, "");
-    lv_obj_align(s_status, LV_ALIGN_BOTTOM_MID, 0, -14);
+    lv_obj_align(s_status, LV_ALIGN_BOTTOM_MID, 0, -10);
 
     s_pv_img = lv_image_create(scr);
     lv_obj_align(s_pv_img, LV_ALIGN_TOP_MID, 0, 18);
     lv_obj_add_flag(s_pv_img, LV_OBJ_FLAG_HIDDEN);
     s_btn_yes = make_touch_btn(scr, "YES!", 0x16A34A, false, &s_btn_yes_label);
     s_btn_no = make_touch_btn(scr, "NO", 0x475569, true, NULL);
+
+    /* overlay, so showing the border never shifts the layout */
+    s_alert_frame = lv_obj_create(scr);
+    lv_obj_remove_style_all(s_alert_frame);
+    lv_obj_set_size(s_alert_frame, lv_pct(100), lv_pct(100));
+    lv_obj_center(s_alert_frame);
+    lv_obj_set_style_border_width(s_alert_frame, 5, 0);
+    lv_obj_set_style_border_color(s_alert_frame, lv_color_hex(UI_ALERT), 0);
+    lv_obj_set_style_border_opa(s_alert_frame, LV_OPA_COVER, 0);
+    lv_obj_remove_flag(s_alert_frame, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(s_alert_frame, LV_OBJ_FLAG_HIDDEN);
+    ui_layout();
 }
 
 /* Caller must hold display lock. */
-static void ui_set(const char *title, const char *subtitle, const uint32_t *color)
+static void ui_set(const char *title, const char *subtitle)
 {
     if (title) {
         lv_label_set_text(s_title, title);
@@ -201,11 +263,7 @@ static void ui_set(const char *title, const char *subtitle, const uint32_t *colo
     if (subtitle) {
         lv_label_set_text(s_subtitle, subtitle);
     }
-    if (color) {
-        lv_obj_set_style_bg_color(lv_screen_active(), lv_color_hex(*color), 0);
-    }
-    lv_obj_align(s_title, LV_ALIGN_TOP_MID, 0, 302);
-    lv_obj_align_to(s_subtitle, s_title, LV_ALIGN_OUT_BOTTOM_MID, 0, 8);
+    ui_layout();
 }
 
 static void status_task(void *arg)
@@ -217,10 +275,12 @@ static void status_task(void *arg)
         ST_LOCK();
         st = s_st;
         ST_UNLOCK();
+        const char *net = net_name(atomic_load(&s_net));
         if (st.interaction) {
-            snprintf(buf, sizeof(buf), "%s  |  PIR %s  |  light %d%%", st.ip, st.pir ? "ON" : "off", st.light);
+            snprintf(buf, sizeof(buf), "%.12s %s  |  PIR %s  |  light %d%%", net, st.ip, st.pir ? "ON" : "off",
+                     st.light);
         } else {
-            snprintf(buf, sizeof(buf), "%s  |  no interaction module", st.ip);
+            snprintf(buf, sizeof(buf), "%.12s %s  |  no interaction module", net, st.ip);
         }
         if (bsp_display_lock(200)) {
             lv_label_set_text(s_status, buf);
@@ -241,8 +301,9 @@ static void wifi_event_handler(void *arg, esp_event_base_t base, int32_t id, voi
         ST_LOCK();
         strcpy(s_st.ip, "no wifi");
         ST_UNLOCK();
-        ESP_LOGW(TAG, "Wi-Fi disconnected, retrying");
-        esp_wifi_connect();
+        const wifi_event_sta_disconnected_t *ev = (const wifi_event_sta_disconnected_t *)data;
+        ESP_LOGW(TAG, "Wi-Fi disconnected (reason %d)", ev->reason);
+        atomic_store(&s_reconnect_req, true); /* wifi_manager_task retries, so it never races a switch */
     } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
         const ip_event_got_ip_t *ev = (const ip_event_got_ip_t *)data;
         char ip[20];
@@ -252,6 +313,17 @@ static void wifi_event_handler(void *arg, esp_event_base_t base, int32_t id, voi
         ST_UNLOCK();
         ESP_LOGI(TAG, "Got IP: %s  (http://parcelbox.local/)", ip);
     }
+}
+
+static esp_err_t wifi_apply(int i)
+{
+    wifi_config_t wc = {0};
+    /* wc is zeroed; a full-length SSID / password needs no terminator */
+    memcpy(wc.sta.ssid, s_nets[i].ssid, strnlen(s_nets[i].ssid, sizeof(wc.sta.ssid)));
+    memcpy(wc.sta.password, s_nets[i].password, strnlen(s_nets[i].password, sizeof(wc.sta.password)));
+    wc.sta.threshold.authmode = strlen(s_nets[i].password) ? WIFI_AUTH_WPA_PSK : WIFI_AUTH_OPEN;
+    wc.sta.sae_pwe_h2e = WPA3_SAE_PWE_BOTH; /* iPhone hotspot uses WPA3 with H2E */
+    return esp_wifi_set_config(WIFI_IF_STA, &wc);
 }
 
 static esp_err_t wifi_sta_start(void)
@@ -266,14 +338,8 @@ static esp_err_t wifi_sta_start(void)
     ESP_RETURN_ON_ERROR(esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, wifi_event_handler, NULL), TAG, "evt");
     ESP_RETURN_ON_ERROR(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, wifi_event_handler, NULL), TAG, "evt");
 
-    wifi_config_t wc = {0};
-    strncpy((char *)wc.sta.ssid, CONFIG_PARCEL_WIFI_SSID, sizeof(wc.sta.ssid));
-    strncpy((char *)wc.sta.password, CONFIG_PARCEL_WIFI_PASSWORD, sizeof(wc.sta.password));
-    wc.sta.threshold.authmode = strlen(CONFIG_PARCEL_WIFI_PASSWORD) ? WIFI_AUTH_WPA_PSK : WIFI_AUTH_OPEN;
-
-    wc.sta.sae_pwe_h2e = WPA3_SAE_PWE_BOTH; /* iPhone hotspot uses WPA3 with H2E */
     ESP_RETURN_ON_ERROR(esp_wifi_set_mode(WIFI_MODE_STA), TAG, "mode");
-    ESP_RETURN_ON_ERROR(esp_wifi_set_config(WIFI_IF_STA, &wc), TAG, "config");
+    ESP_RETURN_ON_ERROR(wifi_apply(0), TAG, "config");
     ESP_RETURN_ON_ERROR(esp_wifi_start(), TAG, "start");
     esp_wifi_set_ps(WIFI_PS_NONE);
 
@@ -284,8 +350,128 @@ static esp_err_t wifi_sta_start(void)
     } else {
         ESP_LOGW(TAG, "mDNS init failed");
     }
-    ESP_LOGI(TAG, "Connecting to SSID '%s'", CONFIG_PARCEL_WIFI_SSID);
+    ESP_LOGI(TAG, "Connecting to SSID '%s'", s_nets[0].ssid);
     return ESP_OK;
+}
+
+/* ---------------- Wi-Fi fallback ---------------- */
+
+/* Drop a stale /ui screen so the connection status can be shown. */
+static void net_screen_reset(void)
+{
+    if (bsp_display_lock(1000)) {
+        s_ui_owned = false;
+        ui_alert(false);
+        face_set(FACE_IDLE);
+        ui_mode("idle");
+        ui_layout();
+        bsp_display_unlock();
+    }
+}
+
+static void net_switch(int next)
+{
+    ESP_LOGW(TAG, "Switching Wi-Fi to '%s'", s_nets[next].ssid);
+    esp_wifi_disconnect();
+    vTaskDelay(pdMS_TO_TICKS(500)); /* let the disconnect event arrive first */
+    ST_LOCK();
+    strcpy(s_st.ip, "no wifi");
+    ST_UNLOCK();
+    atomic_store(&s_net, next);
+    esp_err_t err = wifi_apply(next);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "Wi-Fi config failed: %s", esp_err_to_name(err));
+    }
+    atomic_store(&s_reconnect_req, false);
+    err = esp_wifi_connect();
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "Wi-Fi connect failed: %s", esp_err_to_name(err));
+        atomic_store(&s_reconnect_req, true);
+    }
+}
+
+/* A network only counts once the laptop sends GET /state through it: guest networks may isolate
+ * clients, so having an IP is not enough. Only this task reconnects or switches. */
+static void wifi_manager_task(void *arg)
+{
+    const bool has_display = arg != NULL;
+    const bool has_fallback = s_nets[1].ssid[0] != 0;
+    bool reached = false;
+    int64_t phase_us = esp_timer_get_time(); /* start of this search attempt */
+    int64_t ip_us = 0;                       /* first IP in this attempt, 0 = none yet */
+    int64_t retry_us = 0;                    /* pending reconnect time, 0 = none */
+    char shown[128] = "";
+
+    while (true) {
+        vTaskDelay(pdMS_TO_TICKS(250));
+        char ip[20];
+        int64_t last_state_us;
+        ST_LOCK();
+        strcpy(ip, s_st.ip);
+        last_state_us = s_last_state_us;
+        ST_UNLOCK();
+        const int64_t now = esp_timer_get_time();
+        const bool has_ip = strcmp(ip, "no wifi") != 0;
+
+        if (atomic_exchange(&s_reconnect_req, false) && !retry_us) {
+            retry_us = now + 1000000;
+        }
+        if (retry_us && now >= retry_us) {
+            retry_us = 0;
+            if (!has_ip && esp_wifi_connect() != ESP_OK) {
+                retry_us = now + 1000000;
+            }
+        }
+        if (has_ip && !ip_us) {
+            ip_us = now;
+        }
+
+        bool restart = false; /* begin a new search attempt */
+        if (reached) {
+            if (now - last_state_us >= NET_LOST_US) {
+                ESP_LOGW(TAG, "No /state for 60 s, searching again");
+                reached = false;
+                restart = true;
+            }
+        } else if (has_ip && last_state_us > phase_us) {
+            reached = true;
+            ESP_LOGI(TAG, "Laptop reached us on '%s'", s_nets[atomic_load(&s_net)].ssid);
+        } else if (has_fallback) {
+            restart = ip_us ? now - ip_us >= NET_NO_LAPTOP_US : now - phase_us >= NET_NO_IP_US;
+        }
+
+        if (restart) {
+            if (has_fallback) {
+                net_switch(!atomic_load(&s_net));
+                retry_us = 0;
+            }
+            phase_us = esp_timer_get_time();
+            ip_us = 0;
+            if (has_display) {
+                net_screen_reset();
+                shown[0] = 0;
+            }
+            continue;
+        }
+
+        const char *net = net_name(atomic_load(&s_net));
+        char sub[128];
+        if (reached && has_ip) {
+            snprintf(sub, sizeof(sub), "Connected (%.16s)\nhttp://%s\nparcelbox.local", net, ip);
+        } else if (has_ip) {
+            snprintf(sub, sizeof(sub), "Trying %.16s...\nWaiting for laptop %s", net, ip);
+        } else {
+            snprintf(sub, sizeof(sub), "Trying %.16s...", net);
+        }
+        /* never overwrite a screen set by POST /ui */
+        if (has_display && strcmp(sub, shown) != 0 && bsp_display_lock(1000)) {
+            if (!s_ui_owned) {
+                ui_set("Parcel Box", sub);
+            }
+            strcpy(shown, sub);
+            bsp_display_unlock();
+        }
+    }
 }
 
 /* ---------------- Camera ---------------- */
@@ -872,6 +1058,7 @@ static esp_err_t handle_state(httpd_req_t *req)
     ST_LOCK();
     st = s_st;
     s_st.shake_latched = false; /* latched since last read */
+    s_last_state_us = esp_timer_get_time(); /* proves the laptop can reach us */
     ST_UNLOCK();
     bool ai = s_ai_btn ? (iot_button_get_key_level(s_ai_btn) != 0) : false;
 
@@ -954,12 +1141,10 @@ static esp_err_t handle_ui(httpd_req_t *req)
     }
     body[got] = 0;
 
-    char title[128], subtitle[160], color[16], led[16], screen[24];
+    char title[128], subtitle[160], led[16], screen[24];
     bool has_title = json_get_str(body, "title", title, sizeof(title));
     bool has_sub = json_get_str(body, "subtitle", subtitle, sizeof(subtitle));
     bool has_screen = json_get_str(body, "screen", screen, sizeof(screen));
-    uint32_t col = 0;
-    bool has_color = json_get_str(body, "color", color, sizeof(color)) && parse_hex_color(color, &col);
     int brightness = -1, vib = 0;
     bool has_bright = json_get_int(body, "brightness", &brightness);
     bool has_vib = json_get_int(body, "vibrate_ms", &vib);
@@ -972,19 +1157,23 @@ static esp_err_t handle_ui(httpd_req_t *req)
     if (face == FACE_INVALID && has_screen) {
         face = face_for_screen(screen);
     }
-    if (face == FACE_ANGRY && !has_color) {
-        col = 0x7F1D1D; /* red tint */
-        has_color = true;
-    }
     if (has_screen) {
         ESP_LOGI(TAG, "/ui screen=%s face=%d", screen, (int)face);
     }
     if (bsp_display_lock(1000)) {
         /* subtitle omitted -> clear it, so stale text never lingers */
-        ui_set(has_title ? title : NULL, has_sub ? subtitle : (has_title ? "" : NULL), has_color ? &col : NULL);
+        /* "color" is ignored: the background always matches the face GIFs */
+        ui_set(has_title ? title : NULL, has_sub ? subtitle : (has_title ? "" : NULL));
         face_set(face);
         if (has_screen) {
             ui_mode(screen);
+        }
+        if (face != FACE_INVALID || has_screen) {
+            ui_alert(face == FACE_ANGRY || (has_screen && strcmp(screen, "alarm") == 0));
+        }
+        ui_layout(); /* face / preview may have changed */
+        if (has_title || has_sub || has_screen || face != FACE_INVALID) {
+            s_ui_owned = true;
         }
         bsp_display_unlock();
     }
@@ -1095,21 +1284,5 @@ void app_main(void)
     ESP_ERROR_CHECK(wifi_sta_start());
     ESP_ERROR_CHECK(http_server_start());
 
-    /* Show IP on screen once connected. */
-    while (true) {
-        char ip[20];
-        ST_LOCK();
-        strcpy(ip, s_st.ip);
-        ST_UNLOCK();
-        if (strcmp(ip, "no wifi") != 0) {
-            char sub[64];
-            snprintf(sub, sizeof(sub), "http://%s\nparcelbox.local", ip);
-            if (display && bsp_display_lock(1000)) {
-                ui_set("Parcel Box", sub, NULL);
-                bsp_display_unlock();
-            }
-            break;
-        }
-        vTaskDelay(pdMS_TO_TICKS(250));
-    }
+    xTaskCreate(wifi_manager_task, "wifi_mgr", 4096, display, 3, NULL);
 }

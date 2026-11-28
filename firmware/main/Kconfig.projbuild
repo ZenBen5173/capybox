@@ -8,6 +8,14 @@ menu "Parcel Box"
         string "Wi-Fi password"
         default "CHANGE_ME"
 
+    config PARCEL_WIFI_SSID2
+        string "Fallback Wi-Fi SSID (phone hotspot, empty = no fallback)"
+        default ""
+
+    config PARCEL_WIFI_PASSWORD2
+        string "Fallback Wi-Fi password"
+        default ""
+
     config PARCEL_FLAP_OPEN_DEG
         int "Tilt angle (deg) treated as flap open"
         default 25

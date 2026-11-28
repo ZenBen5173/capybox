@@ -22,6 +22,7 @@ static lv_timer_t *s_done_timer;
 
 /* ---- embedded GIFs (EMBED_FILES in CMakeLists.txt) ---- */
 #define FACE_GIF_SCALE   256  /* 256 = 1x; 512 = 2x */
+#define GIF_TOP          4    /* inside s_face; leaves room for the text below */
 #define GIF_MIN_REAL_LEN 1024 /* smaller = placeholder -> drawn face */
 
 #define GIF_SYM(n)                                                        extern const uint8_t _binary_##n##_gif_start[] asm("_binary_" #n "_gif_start");     extern const uint8_t _binary_##n##_gif_end[] asm("_binary_" #n "_gif_end");
@@ -73,7 +74,7 @@ static bool gif_show(face_t face)
         lv_gif_set_src(s_gif, &s_gif_dsc[i]);
         s_gif_cur = i;
     }
-    lv_obj_center(s_gif);
+    lv_obj_align(s_gif, LV_ALIGN_TOP_MID, 0, GIF_TOP);
     if (!lv_gif_is_loaded(s_gif)) {
         lv_obj_add_flag(s_gif, LV_OBJ_FLAG_HIDDEN);
         return false;
@@ -268,6 +269,11 @@ void face_set(face_t face)
         s_done_timer = lv_timer_create(done_timer_cb, 2000, NULL);
         lv_timer_set_repeat_count(s_done_timer, 1);
     }
+}
+
+bool face_is_gif(void)
+{
+    return s_gif && !lv_obj_has_flag(s_gif, LV_OBJ_FLAG_HIDDEN);
 }
 
 face_t face_from_name(const char *n)
