@@ -59,6 +59,7 @@ app.post("/api/scan", wrap(() => boxm.startScan()));
 // what the rider said, from the voice page transcript (or { answer: "yes" | "no" })
 app.post("/api/rider-answer", wrap((req) => {
   const text = String(req.body?.text ?? req.body?.answer ?? "").toLowerCase();
+  console.log("[rider said]", JSON.stringify(text), "| box:", box.state);
   if (/\b(no|nope|nah|tak|tidak)\b/.test(text)) boxm.riderAnswer(false);
   else if (/\b(yes|yeah|yea|yep|yup|ya|sure|boleh|ada|parcel|delivery)\b/.test(text)) boxm.riderAnswer(true);
 }));

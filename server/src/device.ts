@@ -30,7 +30,7 @@ export type UiCommand = {
 const url = (p: string) => `${config.deviceUrl}${p}`;
 
 export async function getState(): Promise<DeviceState> {
-  const r = await fetch(url("/state"), { signal: AbortSignal.timeout(1500) });
+  const r = await fetch(url("/state"), { signal: AbortSignal.timeout(3500) });
   if (!r.ok) throw new Error(`device /state ${r.status}`);
   return (await r.json()) as DeviceState;
 }

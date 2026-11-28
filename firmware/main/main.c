@@ -15,6 +15,7 @@
 #include "driver/jpeg_encode.h"
 #include "esp_check.h"
 #include "esp_event.h"
+#include "esp_heap_caps.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
 #include "esp_netif.h"
@@ -32,7 +33,9 @@
 
 static const char *TAG = "parcel_box";
 
-#define JPEG_QUALITY     80
+#define JPEG_QUALITY     65
+#define PV_W             416
+#define PV_H             234
 #define JPEG_TIMEOUT_MS  1000
 #define SHAKE_DELTA_G    1.6f
 #define IMU_PERIOD_MS    40
@@ -57,6 +60,7 @@ typedef struct {
     /* ai button */
     bool ai;
     uint32_t ai_presses;
+    uint32_t no_presses; /* on-screen NO button */
     /* camera */
     bool camera;
     /* leds requested by /ui */
@@ -79,6 +83,70 @@ static atomic_bool s_led_dirty;
 static lv_obj_t *s_title;
 static lv_obj_t *s_subtitle;
 static lv_obj_t *s_status;
+
+static lv_obj_t *s_btn_yes, *s_btn_yes_label, *s_btn_no;
+static lv_obj_t *s_pv_img;
+static lv_image_dsc_t s_pv_dsc;
+static atomic_bool s_preview_on;
+
+/* On-screen YES / DONE counts like an AI-button press, so the server needs one signal. */
+static void touch_btn_cb(lv_event_t *e)
+{
+    const bool is_no = lv_event_get_user_data(e) != NULL;
+    ST_LOCK();
+    if (is_no) {
+        s_st.no_presses++;
+    } else {
+        s_st.ai_presses++;
+    }
+    ST_UNLOCK();
+}
+
+static lv_obj_t *make_touch_btn(lv_obj_t *parent, const char *text, uint32_t color, bool is_no, lv_obj_t **label_out)
+{
+    lv_obj_t *b = lv_button_create(parent);
+    lv_obj_set_size(b, 190, 66);
+    lv_obj_set_style_radius(b, 33, 0);
+    lv_obj_set_style_bg_color(b, lv_color_hex(color), 0);
+    lv_obj_set_style_border_width(b, 3, 0);
+    lv_obj_set_style_border_color(b, lv_color_hex(0xFFFFFF), 0);
+    lv_obj_t *l = lv_label_create(b);
+    lv_obj_set_style_text_font(l, &lv_font_montserrat_28, 0);
+    lv_obj_set_style_text_color(l, lv_color_hex(0xFFFFFF), 0);
+    lv_label_set_text(l, text);
+    lv_obj_center(l);
+    lv_obj_add_event_cb(b, touch_btn_cb, LV_EVENT_CLICKED, is_no ? (void *)1 : NULL);
+    lv_obj_add_flag(b, LV_OBJ_FLAG_HIDDEN);
+    if (label_out) {
+        *label_out = l;
+    }
+    return b;
+}
+
+/* Caller must hold display lock. */
+static void ui_mode(const char *screen)
+{
+    const bool ask = strcmp(screen, "wake") == 0;
+    const bool drop = strcmp(screen, "drop") == 0;
+    const bool scan = strcmp(screen, "scan") == 0;
+    lv_obj_add_flag(s_btn_yes, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(s_btn_no, LV_OBJ_FLAG_HIDDEN);
+    if (ask) {
+        lv_label_set_text(s_btn_yes_label, "YES!");
+        lv_obj_align(s_btn_yes, LV_ALIGN_BOTTOM_MID, -105, -36);
+        lv_obj_align(s_btn_no, LV_ALIGN_BOTTOM_MID, 105, -36);
+        lv_obj_remove_flag(s_btn_yes, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_remove_flag(s_btn_no, LV_OBJ_FLAG_HIDDEN);
+    } else if (drop) {
+        lv_label_set_text(s_btn_yes_label, "DONE");
+        lv_obj_align(s_btn_yes, LV_ALIGN_BOTTOM_MID, 0, -36);
+        lv_obj_remove_flag(s_btn_yes, LV_OBJ_FLAG_HIDDEN);
+    }
+    atomic_store(&s_preview_on, scan);
+    if (!scan) {
+        lv_obj_add_flag(s_pv_img, LV_OBJ_FLAG_HIDDEN);
+    }
+}
 
 static void ui_create(void)
 {
@@ -114,6 +182,12 @@ static void ui_create(void)
     lv_obj_set_style_text_opa(s_status, LV_OPA_80, 0);
     lv_label_set_text(s_status, "");
     lv_obj_align(s_status, LV_ALIGN_BOTTOM_MID, 0, -14);
+
+    s_pv_img = lv_image_create(scr);
+    lv_obj_align(s_pv_img, LV_ALIGN_TOP_MID, 0, 48);
+    lv_obj_add_flag(s_pv_img, LV_OBJ_FLAG_HIDDEN);
+    s_btn_yes = make_touch_btn(scr, "YES!", 0x16A34A, false, &s_btn_yes_label);
+    s_btn_no = make_touch_btn(scr, "NO", 0x475569, true, NULL);
 }
 
 /* Caller must hold display lock. */
@@ -287,6 +361,82 @@ static esp_err_t capture_jpeg(size_t *jpeg_size)
     ESP_RETURN_ON_ERROR(rerr, TAG, "return frame");
     *jpeg_size = encoded;
     return ESP_OK;
+}
+
+/* ---------------- live preview on the box screen ---------------- */
+
+static inline uint16_t yuv565(int y, int u, int v)
+{
+    const int c = y - 16, d = u - 128, e = v - 128;
+    int r = (298 * c + 409 * e + 128) >> 8;
+    int g = (298 * c - 100 * d - 208 * e + 128) >> 8;
+    int b = (298 * c + 516 * d + 128) >> 8;
+    r = r < 0 ? 0 : r > 255 ? 255 : r;
+    g = g < 0 ? 0 : g > 255 ? 255 : g;
+    b = b < 0 ? 0 : b > 255 ? 255 : b;
+    return (uint16_t)(((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3));
+}
+
+/* Mirrored like a selfie view, so moving the label feels natural. Only the preview is mirrored. */
+static void preview_task(void *arg)
+{
+    (void)arg;
+    uint16_t *buf[2] = {NULL, NULL};
+    for (int i = 0; i < 2; i++) {
+        buf[i] = heap_caps_malloc(PV_W * PV_H * 2, MALLOC_CAP_SPIRAM);
+        if (!buf[i]) {
+            ESP_LOGE(TAG, "No memory for preview");
+            heap_caps_free(buf[0]);
+            vTaskDelete(NULL);
+        }
+    }
+    int idx = 0;
+    while (true) {
+        bool cam;
+        ST_LOCK();
+        cam = s_st.camera;
+        ST_UNLOCK();
+        if (!cam || !atomic_load(&s_preview_on) || xSemaphoreTake(s_frame_lock, pdMS_TO_TICKS(200)) != pdTRUE) {
+            vTaskDelay(pdMS_TO_TICKS(60));
+            continue;
+        }
+        bool ok = false;
+        mosaico_camera_frame_t frame = {0};
+        if (mosaico_camera_get_frame(s_camera, &frame) == ESP_OK) {
+            if (frame.pixel_format == V4L2_PIX_FMT_UYVY && frame.size >= (size_t)frame.width * frame.height * 2) {
+                const uint8_t *src = (const uint8_t *)frame.data;
+                for (int y = 0; y < PV_H; y++) {
+                    const uint8_t *row = src + (size_t)(y * (int)frame.height / PV_H) * frame.width * 2;
+                    uint16_t *out = buf[idx] + y * PV_W;
+                    for (int x = 0; x < PV_W; x++) {
+                        const int sx = ((PV_W - 1 - x) * (int)frame.width / PV_W) & ~1;
+                        const uint8_t *px = row + sx * 2;
+                        out[x] = yuv565(px[1], px[0], px[2]);
+                    }
+                }
+                ok = true;
+            }
+            mosaico_camera_return_frame(s_camera, &frame);
+        }
+        xSemaphoreGive(s_frame_lock);
+        if (ok && bsp_display_lock(500)) {
+            if (atomic_load(&s_preview_on)) {
+                s_pv_dsc.header.magic = LV_IMAGE_HEADER_MAGIC;
+                s_pv_dsc.header.cf = LV_COLOR_FORMAT_RGB565;
+                s_pv_dsc.header.w = PV_W;
+                s_pv_dsc.header.h = PV_H;
+                s_pv_dsc.header.stride = PV_W * 2;
+                s_pv_dsc.data = (const uint8_t *)buf[idx];
+                s_pv_dsc.data_size = PV_W * PV_H * 2;
+                lv_image_set_src(s_pv_img, &s_pv_dsc);
+                lv_obj_remove_flag(s_pv_img, LV_OBJ_FLAG_HIDDEN);
+                lv_obj_invalidate(s_pv_img);
+                idx ^= 1;
+            }
+            bsp_display_unlock();
+        }
+        vTaskDelay(pdMS_TO_TICKS(50));
+    }
 }
 
 /* ---------------- Interaction module task ---------------- */
@@ -636,17 +786,17 @@ static esp_err_t handle_state(httpd_req_t *req)
     ST_UNLOCK();
     bool ai = s_ai_btn ? (iot_button_get_key_level(s_ai_btn) != 0) : false;
 
-    char buf[512];
+    char buf[640];
     snprintf(buf, sizeof(buf),
              "{\"pir\":%s,\"light\":%d,\"light_raw\":%d,\"tilt_deg\":%.1f,\"flap_open\":%s,"
              "\"shake\":%s,\"shake_count\":%lu,"
-             "\"buttons\":{\"left\":%s,\"right\":%s,\"ai\":%s},\"ai_presses\":%lu,"
+             "\"buttons\":{\"left\":%s,\"right\":%s,\"ai\":%s},\"ai_presses\":%lu,\"no_presses\":%lu,"
              "\"camera\":%s,\"interaction\":%s,\"imu\":%s,\"ip\":\"%s\",\"uptime_ms\":%llu}",
              st.pir ? "true" : "false", st.light, st.light_raw, st.tilt_deg,
              (st.imu_ok && st.tilt_deg > CONFIG_PARCEL_FLAP_OPEN_DEG) ? "true" : "false",
              st.shake_latched ? "true" : "false", (unsigned long)st.shake_count,
              st.left ? "true" : "false", st.right ? "true" : "false", ai ? "true" : "false",
-             (unsigned long)st.ai_presses, st.camera ? "true" : "false", st.interaction ? "true" : "false",
+             (unsigned long)st.ai_presses, (unsigned long)st.no_presses, st.camera ? "true" : "false", st.interaction ? "true" : "false",
              st.imu_ok ? "true" : "false", st.ip, (unsigned long long)(esp_timer_get_time() / 1000));
     cors(req);
     httpd_resp_set_type(req, "application/json");
@@ -744,6 +894,9 @@ static esp_err_t handle_ui(httpd_req_t *req)
         /* subtitle omitted -> clear it, so stale text never lingers */
         ui_set(has_title ? title : NULL, has_sub ? subtitle : (has_title ? "" : NULL), has_color ? &col : NULL);
         face_set(face);
+        if (has_screen) {
+            ui_mode(screen);
+        }
         bsp_display_unlock();
     }
 
@@ -838,6 +991,9 @@ void app_main(void)
     }
 
     s_frame_lock = xSemaphoreCreateMutex();
+    if (display) {
+        xTaskCreate(preview_task, "preview", 4096, NULL, 3, NULL);
+    }
     ai_button_init();
     xTaskCreate(motor_task, "motor", 3072, NULL, 4, NULL);
     xTaskCreate(imu_task, "imu", 4096, NULL, 5, NULL);
