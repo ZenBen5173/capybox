@@ -406,10 +406,10 @@ static void preview_task(void *arg)
             if (frame.pixel_format == V4L2_PIX_FMT_UYVY && frame.size >= (size_t)frame.width * frame.height * 2) {
                 const uint8_t *src = (const uint8_t *)frame.data;
                 for (int y = 0; y < PV_H; y++) {
-                    const uint8_t *row = src + (size_t)(y * (int)frame.height / PV_H) * frame.width * 2;
+                    const uint8_t *row = src + (size_t)((PV_H - 1 - y) * (int)frame.height / PV_H) * frame.width * 2; /* camera is upside down */
                     uint16_t *out = buf[idx] + y * PV_W;
                     for (int x = 0; x < PV_W; x++) {
-                        const int sx = ((PV_W - 1 - x) * (int)frame.width / PV_W) & ~1;
+                        const int sx = (x * (int)frame.width / PV_W) & ~1;
                         const uint8_t *px = row + sx * 2;
                         out[x] = yuv565(px[1], px[0], px[2]);
                     }

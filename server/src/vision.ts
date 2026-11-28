@@ -7,7 +7,7 @@
 import { createRequire } from "node:module";
 import path from "node:path";
 import sharp from "sharp";
-import { createWorker, type Worker } from "tesseract.js";
+import { createWorker, PSM, type Worker } from "tesseract.js";
 
 const require = createRequire(import.meta.url);
 
@@ -69,34 +69,74 @@ export function parseLabel(text: string): LabelResult {
   return { found: looksReal, recipientName, address, courier, rawText: text };
 }
 
-// The label may be small, upside down, mirrored or glaring (phone screen), so each
-// pass tries a different view of the picture.
-const VARIANTS = ["full", "centre", "flip180", "centre-contrast", "mirror"] as const;
+// Phone screens and dim rooms give uneven light and stripes, which defeats normal OCR.
+// Dividing each pixel by its blurred neighbourhood evens that out. Each pass also looks at
+// a different part of the picture, because the label can be anywhere.
+const AREAS = [
+  [0, 0, 0.65, 1], // left
+  [0.35, 0, 0.65, 1], // right
+  [0.18, 0.1, 0.64, 0.8], // centre
+  [0, 0, 1, 1], // everything
+] as const;
 let pass = 0;
+let psmReady: Promise<unknown> | null = null;
 
-async function prepare(jpeg: Buffer, v: (typeof VARIANTS)[number]): Promise<Buffer> {
-  const { width = 1280, height = 720 } = await sharp(jpeg).metadata();
-  let img = sharp(jpeg);
-  if (v.startsWith("centre"))
-    img = img.extract({ left: Math.round(width * 0.2), top: Math.round(height * 0.12), width: Math.round(width * 0.6), height: Math.round(height * 0.76) });
-  if (v === "flip180") img = img.rotate(180);
-  if (v === "mirror") img = img.flop();
-  img = img.greyscale().normalise().resize({ width: 1600 });
-  if (v === "centre-contrast") img = img.linear(1.5, -60).sharpen();
-  return img.png().toBuffer();
+async function flatten(jpeg: Buffer, area: readonly [number, number, number, number], width: number, hard: boolean): Promise<Buffer> {
+  const meta = await sharp(jpeg).metadata();
+  const W = meta.width ?? 1280, H = meta.height ?? 720;
+  const { data, info } = await sharp(jpeg)
+    .extract({ left: Math.round(W * area[0]), top: Math.round(H * area[1]), width: Math.floor(W * area[2]), height: Math.floor(H * area[3]) })
+    .greyscale().resize({ width }).raw().toBuffer({ resolveWithObject: true });
+  const raw = { width: info.width, height: info.height, channels: 1 as const };
+  const bg = await sharp(data, { raw }).blur(25).toColourspace("b-w").raw().toBuffer();
+  const out = Buffer.alloc(info.width * info.height);
+  for (let i = 0; i < out.length; i++) {
+    const r = data[i * info.channels]! / Math.max(bg[i]!, 1);
+    out[i] = hard ? (r < 0.82 ? 0 : 255) : Math.max(0, Math.min(255, (r - 0.55) * 640));
+  }
+  return sharp(out, { raw }).png().toBuffer();
 }
 
-export async function readLabel(jpeg: Buffer, household?: string, ownerName?: string): Promise<LabelResult> {
-  const v = VARIANTS[pass++ % VARIANTS.length]!;
+/** Household words seen recently, so two half-good reads add up to one match. */
+let evidence: { at: number; words: string[] }[] = [];
+export const resetEvidence = () => { evidence = []; };
+
+function nearlySame(a: string, b: string): boolean {
+  if (a === b) return true;
+  if (a.length < 5 || Math.abs(a.length - b.length) > 1) return false;
+  let i = 0;
+  while (i < a.length && a[i] === b[i]) i++;
+  return a.slice(i + 1) === b.slice(i + 1) || a.slice(i + 1) === b.slice(i) || a.slice(i) === b.slice(i + 1);
+}
+
+export function householdWords(text: string, household: string): string[] {
+  const seen = norm(text).split(" ");
+  return norm(household).split(" ").filter((w) => (w.length > 1 || /\d/.test(w)) && seen.some((t) => nearlySame(t, w)));
+}
+
+export type ScanResult = LabelResult & { similarity: number };
+
+export async function readLabel(jpeg: Buffer, household?: string, ownerName?: string): Promise<ScanResult> {
+  const n = pass++;
   const w = await getWorker();
-  const { data } = await w.recognize(await prepare(jpeg, v), { rotateAuto: true });
+  await (psmReady ??= w.setParameters({ tessedit_pageseg_mode: PSM.SPARSE_TEXT }));
+  const { data } = await w.recognize(await flatten(jpeg, AREAS[n % AREAS.length]!, n % 8 < 4 ? 1100 : 1500, n % 3 !== 2));
   const result = parseLabel(data.text);
-  // Forgiving path: our own address appears somewhere in the text, even if the layout was misread.
-  if (household && addressMatches(data.text, household)) {
-    const named = ownerName && data.text.toLowerCase().includes(ownerName.toLowerCase());
-    return { ...result, found: true, address: household, recipientName: named ? ownerName : result.recipientName };
+  if (!household) return { ...result, similarity: 0 };
+
+  const all = norm(household).split(" ").filter((x) => x.length > 1 || /\d/.test(x));
+  const now = Date.now();
+  const hits = householdWords(data.text, household);
+  evidence = [...evidence.filter((e) => now - e.at < 10000), { at: now, words: hits }];
+  const total = new Set(evidence.flatMap((e) => e.words));
+  const similarity = total.size / all.length;
+  // Ours if most of our address has been seen, including a number (house or street number).
+  if (similarity >= 0.6 && [...total].some((x) => /\d/.test(x))) {
+    const text = data.text.toLowerCase();
+    return { ...result, found: true, address: household, similarity,
+      recipientName: ownerName && text.includes(ownerName.split(" ")[0]!.toLowerCase()) ? ownerName : result.recipientName };
   }
-  return result;
+  return { ...result, similarity };
 }
 
 // ---------------- address match ----------------

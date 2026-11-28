@@ -3,7 +3,7 @@ import { config } from "./config.js";
 import { db, addDelivery, addEvent, savePhoto, save } from "./db.js";
 import * as device from "./device.js";
 import type { DeviceState, UiCommand } from "./device.js";
-import { readLabel, matchFace, addressMatches, faceDescriptor, type LabelResult } from "./vision.js";
+import { readLabel, resetEvidence, matchFace, addressMatches, faceDescriptor, type LabelResult } from "./vision.js";
 import { say } from "./agora.js";
 
 export type BoxState =
@@ -75,6 +75,17 @@ function showReady() {
   ui({ screen: "wake", face: "hungry", title: "Parcel for me?", subtitle: "Say YES or tap / Ada parcel?", color: BLUE, led: "#ffffff", brightness: 100, vibrate_ms: 200 });
 }
 
+let otherSeen: string[] = [];
+/** True once the same, clearly different, address has been read twice. A garbled read of ours never counts. */
+function confirmedOtherAddress(address: string, similarity: number): boolean {
+  const number = address.match(/\d+[a-z]?/i)?.[0];
+  if (!number || similarity >= 0.3 || address.replace(/[^a-z]/gi, "").length < 10) return false;
+  const key = number + " " + (address.match(/(jalan|jln|lorong|road|street|persiaran)\s+[a-z]{3,}/i)?.[0] ?? "").toLowerCase();
+  if (!key.trim().includes(" ")) return false;
+  otherSeen.push(key);
+  return otherSeen.filter((k) => k === key).length >= 2;
+}
+
 /** Manual scan trigger: board button (AI / touch) or the web button. */
 export function startScan() {
   if (!["standby", "wake", "mismatch", "scan"].includes(box.state)) return;
@@ -96,6 +107,8 @@ export function riderAnswer(yes: boolean) {
 function toScan() {
   setState("scan");
   box.label = null;
+  otherSeen = [];
+  resetEvidence();
   ui({ screen: "scan", face: "hungry", title: "Sniffing label...", subtitle: "Fit label in view / Tunjuk label", color: BLUE, led: "#ffffff", brightness: 100 });
 }
 
@@ -116,7 +129,7 @@ export async function onLabel(l: LabelResult, labelPhotoUrl?: string) {
     setState("mismatch");
     ui({ screen: "mismatch", face: "angry", title: "Bleh! Not my food", subtitle: `I live at ${db.household.address}`, color: AMBER, led: AMBER, vibrate_ms: 300 });
     void say(`Bleeeh! Yucky! That's not my food lah! This label is for a different house. I live at ${db.household.address}. Please check again!`);
-    after(10000, () => { if (box.state === "mismatch") { setState("wake"); showReady(); } });
+    after(7000, () => { if (box.state === "mismatch") toScan(); }); // straight back to scanning
   }
 }
 
@@ -219,7 +232,7 @@ async function visionTick() {
       box.lastVision = `face match (distance ${face.distance})`;
       return void unlock("owner_face_unlock", owner!.name);
     }
-    if (label?.found) {
+    if (label?.found && (addressMatches(label.address, db.household.address) || confirmedOtherAddress(label.address!, label.similarity))) {
       box.lastVision = `label: ${label.recipientName} / ${label.courier} / ${label.address}`;
       return void onLabel(label, savePhoto(jpeg, "label"));
     }

@@ -127,6 +127,10 @@ setInterval(async () => {
     if (!st.agent.configured) status('Agora not configured: set AGORA_APP_ID and AGORA_APP_CERTIFICATE in server/.env');
   } catch {}
 }, 1500);
+
+// start the voice as soon as the page opens (add ?manual to switch this off)
+if (!location.search.includes('manual')) toggle();
+document.addEventListener('click', () => client?.remoteUsers.forEach((u) => u.audioTrack?.play()));
 </script>
 </body>
 </html>

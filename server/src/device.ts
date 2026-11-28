@@ -1,3 +1,4 @@
+import sharp from "sharp";
 import { config } from "./config.js";
 
 export type DeviceState = {
@@ -50,7 +51,10 @@ async function fetchJpg(): Promise<Buffer | null> {
   try {
     const r = await fetch(url("/jpg"), { signal: AbortSignal.timeout(4000) });
     if (!r.ok) return null;
-    return Buffer.from(await r.arrayBuffer());
+    const raw = Buffer.from(await r.arrayBuffer());
+    // The camera module sits upside down on this board (CAMERA_ROTATE=0 to turn this off).
+    const turn = Number(process.env.CAMERA_ROTATE ?? 180);
+    return turn ? await sharp(raw).rotate(turn).jpeg({ quality: 90 }).toBuffer() : raw;
   } catch {
     return null;
   }
