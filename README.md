@@ -2,7 +2,9 @@
 
 **Physical AI Hackathon Malaysia 2026 (Agora × Espressif)** · Track: **Best Innovation**
 
-**Demo video:** _add link_
+![CapyBox](docs/cover.png)
+
+**Demo video:** https://zenben5173.github.io/capybox/ (concept animation; music: "Carefree" by Kevin MacLeod, incompetech.com, CC BY 4.0)
 
 ## Problem
 
