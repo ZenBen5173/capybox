@@ -68,19 +68,31 @@ function onStream(_uid, data) {
 
 // Send the agent's voice to the speaker on the box. The laptop stays silent while that works,
 // and the mic is muted while the box talks so it never hears (and answers) itself.
-let relay = null, outbox = [], sending = false, boardOk = false, soundAt = 0, heardAt = 0;
+let relay = null, outbox = [], sending = false, boardOk = false, soundAt = 0, heardAt = 0, loudest = 0, frames = 0;
+// tell the server (its log) what the relay is doing, and tell the person if a click is needed
+setInterval(() => {
+  if (!relay) return;
+  if (relay.state === 'suspended') { relay.resume(); status('CLICK anywhere on this page to turn on the box speaker'); }
+  fetch('/api/relay-state', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ audio: relay.state, frames, loudest: +loudest.toFixed(3), boardOk }) }).catch(() => {});
+  loudest = 0; frames = 0;
+}, 5000);
 function toBoard(track) {
   relay?.close();
-  relay = new AudioContext({ sampleRate: 16000 });
+  relay = new AudioContext();               // native rate; we shrink to 16 kHz ourselves
   relay.resume();
   const src = relay.createMediaStreamSource(new MediaStream([track.getMediaStreamTrack()]));
   const proc = relay.createScriptProcessor(1024, 1, 1);
   const mute = relay.createGain(); mute.gain.value = 0;
   src.connect(proc); proc.connect(mute); mute.connect(relay.destination);
   proc.onaudioprocess = (e) => {
-    const f = e.inputBuffer.getChannelData(0), pcm = new Int16Array(f.length);
+    const f = e.inputBuffer.getChannelData(0), step = relay.sampleRate / 16000, pcm = new Int16Array(Math.floor(f.length / step));
     let peak = 0;
-    for (let i = 0; i < f.length; i++) { const v = Math.max(-1, Math.min(1, f[i])); pcm[i] = v * 32767; peak = Math.max(peak, Math.abs(v)); }
+    for (let i = 0; i < pcm.length; i++) {
+      const from = Math.floor(i * step), to = Math.max(from + 1, Math.floor((i + 1) * step));
+      let sum = 0; for (let k = from; k < to; k++) sum += f[k];
+      const v = Math.max(-1, Math.min(1, sum / (to - from))); pcm[i] = v * 32767; peak = Math.max(peak, Math.abs(v));
+    }
+    loudest = Math.max(loudest, peak); frames++;
     const now = performance.now();
     if (peak > 0.01) soundAt = now;
     if (peak > 0.02) heardAt = now;

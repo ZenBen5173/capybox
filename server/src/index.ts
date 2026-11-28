@@ -99,6 +99,13 @@ app.post("/api/demo/reset", wrap(() => boxm.toStandby()));
 // the voice page forwards the agent's audio here, we pass it on to the board speaker
 app.post("/api/speaker", express.raw({ type: "application/octet-stream", limit: "1mb" }), wrap((req) => ({ board: speaker.play(req.body as Buffer) })));
 
+let lastRelay = "";
+app.post("/api/relay-state", wrap((req) => {
+  const b = req.body ?? {};
+  const line = `audio=${b.audio} frames=${b.frames > 0 ? "flowing" : "none"} sound=${b.loudest > 0.01 ? "yes" : "no"} board=${b.boardOk}`;
+  if (line !== lastRelay) console.log("[relay]", (lastRelay = line));
+}));
+
 // agora
 app.get("/api/agent/token", wrap(() => agora.webJoinInfo()));
 app.post("/api/agent/start", wrap(async () => ({ agentId: await agora.startAgent(), ...agora.webJoinInfo() })));
