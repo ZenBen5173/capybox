@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Parcel Muncher Voice</title>
+<style>
+  :root { --bg: #0b0f17; --card: #131a26; --ink: #e5e7eb; --mute: #94a3b8; --line: #243042; --green: #22c55e; --red: #ef4444; --blue: #3b82f6; }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; font: 15px/1.45 system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background: var(--bg); color: var(--ink); display: flex; flex-direction: column; align-items: center; padding: 24px 16px; }
+  a { color: var(--blue); text-decoration: none; }
+  h1 { margin: 8px 0 2px; font-size: 24px; } .mute { color: var(--mute); font-size: 13px; }
+  .orb { width: 180px; height: 180px; border-radius: 50%; margin: 28px 0; background: radial-gradient(circle at 35% 30%, #60a5fa, #1d4ed8 60%, #0b1f4d);
+         box-shadow: 0 0 0 0 rgba(59,130,246,.4); transition: transform .12s, box-shadow .2s; display: grid; place-content: center; font-size: 60px; }
+  .orb.live { animation: breathe 3s ease-in-out infinite; }
+  @keyframes breathe { 50% { box-shadow: 0 0 0 18px rgba(59,130,246,.08); } }
+  button { font: inherit; font-weight: 700; font-size: 18px; border: none; border-radius: 14px; padding: 14px 28px; cursor: pointer; color: #fff; background: var(--green); transition: transform .12s, filter .2s; }
+  button:hover { transform: translateY(-1px); filter: brightness(1.1); } button:active { transform: scale(.97); }
+  button.stop { background: var(--red); } button:disabled { opacity: .5; cursor: default; }
+  #status { margin: 14px 0; min-height: 20px; }
+  .log { width: 100%; max-width: 560px; display: flex; flex-direction: column; gap: 8px; margin-top: 16px; }
+  .m { padding: 8px 12px; border-radius: 12px; max-width: 85%; animation: pop .25s ease-out; }
+  .m.agent { background: #1e293b; align-self: flex-start; } .m.user { background: #1d4ed8; align-self: flex-end; }
+  .m.sys { background: transparent; color: var(--mute); font-size: 12px; align-self: center; }
+  @keyframes pop { from { opacity: 0; transform: translateY(6px); } }
+</style>
+</head>
+<body>
+  <a href="/">‹ Owner app</a>
+  <h1>Parcel Muncher</h1>
+  <div class="mute">Laptop mic + speaker act as the box's voice</div>
+  <div class="orb" id="orb">😋</div>
+  <button id="btn" onclick="toggle()">Start voice</button>
+  <div id="status" class="mute"></div>
+  <div class="log" id="log"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/agora-rtc-sdk-ng@4.24.9/AgoraRTC_N-production.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+let client = null, mic = null, live = false, level = null;
+const status = (t) => ($('status').textContent = t);
+
+function add(kind, text, key) {
+  let el = key && document.querySelector(`[data-key="${CSS.escape(key)}"]`);
+  if (!el) { el = document.createElement('div'); el.className = 'm ' + kind; if (key) el.dataset.key = key; $('log').prepend(el); }
+  el.textContent = text;
+}
+
+// ConvoAI datastream transcripts arrive chunked as "msgId|partIdx|partSum|base64(json)"
+const parts = {};
+function onStream(_uid, data) {
+  try {
+    const [id, idx, sum, b64] = new TextDecoder().decode(data).split('|');
+    (parts[id] ||= [])[+idx - 1] = b64;
+    if (parts[id].filter(Boolean).length < +sum) return;
+    const msg = JSON.parse(decodeURIComponent(escape(atob(parts[id].join('')))));
+    delete parts[id];
+    if (!msg.text) return;
+    const isAgent = String(msg.object || '').includes('assistant') || msg.stream_id === 0 || String(msg.user_id) === String(window.AGENT_UID);
+    add(isAgent ? 'agent' : 'user', msg.text, `${isAgent ? 'a' : 'u'}-${msg.turn_id ?? id}`);
+  } catch (e) { /* ignore non-transcript messages */ }
+}
+
+async function start() {
+  $('btn').disabled = true; status('Starting agent…');
+  const r = await fetch('/api/agent/start', { method: 'POST' });
+  const j = await r.json();
+  if (!r.ok) { status('Error: ' + j.error); $('btn').disabled = false; return; }
+  window.AGENT_UID = j.agentUid;
+  client = AgoraRTC.createClient({ mode: 'rtc', codec: 'vp8' });
+  client.on('user-published', async (user, type) => {
+    await client.subscribe(user, type);
+    if (type === 'audio') {
+      user.audioTrack.play();
+      add('sys', 'Parcel Muncher joined');
+      clearInterval(level);
+      level = setInterval(() => { const v = user.audioTrack.getVolumeLevel?.() || 0; $('orb').style.transform = `scale(${1 + v * 0.35})`; }, 80);
+    }
+  });
+  client.on('user-left', () => add('sys', 'Agent left'));
+  client.on('stream-message', onStream);
+  await client.join(j.appId, j.channel, j.token, j.uid);
+  mic = await AgoraRTC.createMicrophoneAudioTrack({ AEC: true, ANS: true, AGC: true });
+  await client.publish([mic]);
+  live = true; $('orb').classList.add('live');
+  $('btn').textContent = 'Stop voice'; $('btn').classList.add('stop'); $('btn').disabled = false;
+  status(`Live in channel "${j.channel}" — talk to the box`);
+}
+
+async function stop() {
+  $('btn').disabled = true;
+  clearInterval(level); $('orb').style.transform = '';
+  try { mic?.close(); await client?.leave(); } catch {}
+  await fetch('/api/agent/stop', { method: 'POST' });
+  live = false; $('orb').classList.remove('live');
+  $('btn').textContent = 'Start voice'; $('btn').classList.remove('stop'); $('btn').disabled = false;
+  status('Stopped');
+}
+
+function toggle() { (live ? stop() : start()).catch((e) => { status('Error: ' + e.message); $('btn').disabled = false; }); }
+
+// Show lines the server told the agent to say (works even before audio is up)
+let seen = '';
+setInterval(async () => {
+  try {
+    const st = await (await fetch('/api/status')).json();
+    const top = st.spoken[0];
+    if (top && top.t !== seen) { seen = top.t; add('sys', '🔊 ' + top.text); }
+    if (!st.agent.configured) status('Agora not configured: set AGORA_APP_ID and AGORA_APP_CERTIFICATE in server/.env');
+  } catch {}
+}, 1500);
+</script>
+</body>
+</html>

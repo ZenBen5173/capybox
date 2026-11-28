@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Parcel Box</title>
+<style>
+  :root {
+    --bg: #f4f5f7; --card: #fff; --ink: #111827; --mute: #6b7280; --line: #e5e7eb;
+    --green: #16a34a; --red: #dc2626; --amber: #d97706; --blue: #2563eb;
+    --radius: 16px; --shadow: 0 1px 2px rgba(0,0,0,.04), 0 4px 16px rgba(0,0,0,.05);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #0b0f17; --card: #131a26; --ink: #e5e7eb; --mute: #94a3b8; --line: #243042; --shadow: none; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.45 system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background: var(--bg); color: var(--ink); }
+  header { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 12px; padding: 14px 16px;
+           background: color-mix(in srgb, var(--bg) 85%, transparent); backdrop-filter: blur(10px); border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 17px; margin: 0; flex: 1; }
+  header a { color: var(--blue); text-decoration: none; font-weight: 600; }
+  main { max-width: 1100px; margin: 0 auto; padding: 16px; display: grid; gap: 16px; grid-template-columns: 1fr; }
+  @media (min-width: 900px) { main { grid-template-columns: 360px 1fr; } .span2 { grid-column: 1 / -1; } }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; box-shadow: var(--shadow);
+          opacity: 0; transform: translateY(8px); animation: rise .45s cubic-bezier(.2,.7,.2,1) forwards; }
+  .card:nth-child(2) { animation-delay: .06s } .card:nth-child(3) { animation-delay: .12s } .card:nth-child(4) { animation-delay: .18s } .card:nth-child(5) { animation-delay: .24s }
+  @keyframes rise { to { opacity: 1; transform: none; } }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--mute); margin: 0 0 12px; }
+  .pill { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; border: 1px solid var(--line); white-space: nowrap; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--mute); }
+  .ok .dot { background: var(--green); box-shadow: 0 0 0 0 rgba(22,163,74,.5); animation: pulse 2s infinite; }
+  .bad .dot { background: var(--red); }
+  @keyframes pulse { 70% { box-shadow: 0 0 0 7px rgba(22,163,74,0); } 100% { box-shadow: 0 0 0 0 rgba(22,163,74,0); } }
+  .state { font-size: 34px; font-weight: 800; letter-spacing: -.02em; margin: 4px 0; text-transform: capitalize; transition: color .3s; }
+  .screen { border-radius: 50%; width: 180px; height: 180px; margin: 12px auto; display: grid; place-content: center; text-align: center; padding: 18px;
+            background: #1f2937; color: #fff; transition: background .4s; box-shadow: inset 0 0 0 6px rgba(255,255,255,.08); }
+  .screen svg { width: 84px; height: 56px; margin: 0 auto 4px; display: block; }
+  .screen svg .chew { animation: chew .35s ease-in-out infinite alternate; transform-origin: 50% 70%; }
+  @keyframes chew { to { transform: scaleY(.35); } }
+  .screen b { display: block; font-size: 16px; } .screen small { opacity: .85; font-size: 12px; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; }
+  button { font: inherit; font-weight: 600; border: 1px solid var(--line); background: var(--card); color: var(--ink); border-radius: 12px; padding: 10px 14px; cursor: pointer;
+           transition: transform .12s, box-shadow .2s, background .2s; }
+  button:hover { transform: translateY(-1px); box-shadow: 0 4px 14px rgba(0,0,0,.08); }
+  button:active { transform: scale(.97); }
+  .big { flex: 1; padding: 18px; font-size: 18px; border: none; color: #fff; }
+  .unlock { background: var(--green); } .lock { background: #374151; }
+  .sensors { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 12px; }
+  .sensor { border: 1px solid var(--line); border-radius: 12px; padding: 8px; text-align: center; font-size: 12px; color: var(--mute); }
+  .sensor b { display: block; font-size: 16px; color: var(--ink); }
+  .list { display: grid; gap: 10px; }
+  .item { display: grid; grid-template-columns: auto 1fr; gap: 12px; padding: 10px; border: 1px solid var(--line); border-radius: 12px; transition: border-color .2s, transform .2s; }
+  .item:hover { border-color: var(--blue); transform: translateX(2px); }
+  .thumbs { display: flex; gap: 6px; }
+  .thumbs img, .thumbs .ph { width: 72px; height: 54px; object-fit: cover; border-radius: 8px; background: var(--line); transition: transform .2s; cursor: zoom-in; }
+  .thumbs img:hover { transform: scale(1.06); }
+  .meta { font-size: 13px; color: var(--mute); } .title { font-weight: 700; }
+  .alert { border-color: color-mix(in srgb, var(--red) 40%, var(--line)); background: color-mix(in srgb, var(--red) 6%, var(--card)); }
+  .empty { color: var(--mute); font-size: 14px; padding: 8px 0; }
+  .say { font-size: 13px; color: var(--mute); border-left: 3px solid var(--blue); padding: 2px 8px; margin: 6px 0; }
+  .demo button { font-size: 13px; padding: 8px 10px; }
+  .face { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
+  .face img { width: 48px; height: 48px; border-radius: 50%; object-fit: cover; }
+  dialog { border: none; border-radius: 16px; padding: 0; max-width: 92vw; } dialog img { display: block; max-width: 92vw; max-height: 80vh; }
+  .toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%) translateY(20px); opacity: 0; background: #111827; color: #fff; padding: 10px 16px; border-radius: 12px; transition: .25s; pointer-events: none; }
+  .toast.show { opacity: 1; transform: translateX(-50%); }
+</style>
+</head>
+<body>
+<header>
+  <h1>📦 Smart Parcel Box</h1>
+  <span id="dev" class="pill"><span class="dot"></span>device</span>
+  <span id="agt" class="pill"><span class="dot"></span>agent</span>
+  <a href="/agent">Voice ›</a>
+</header>
+<main>
+  <section class="card">
+    <h2>Box</h2>
+    <div class="state" id="state">…</div>
+    <div class="meta" id="addr"></div>
+    <div class="screen" id="screen"><b>—</b><small></small></div>
+    <div class="row">
+      <button class="big unlock" onclick="act('/api/unlock','Unlocked')">Unlock</button>
+      <button class="big lock" onclick="act('/api/lock','Locked')">Lock</button>
+    </div>
+    <div class="sensors" id="sensors"></div>
+    <div class="face" id="face"></div>
+    <div class="row" style="margin-top:10px">
+      <button onclick="act('/api/owner/register-face','Owner face registered')">Register owner face</button>
+      <label class="pill" style="cursor:pointer">upload photo<input type="file" accept="image/*" hidden onchange="upload(this)"></label>
+      <button onclick="act('/api/calibrate','IMU calibrated')">Calibrate flap</button>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Deliveries <span id="nparcels" class="pill"></span></h2>
+    <div class="list" id="deliveries"></div>
+  </section>
+
+  <section class="card">
+    <h2>Alerts</h2>
+    <div class="list" id="alerts"></div>
+  </section>
+
+  <section class="card">
+    <h2>Access log</h2>
+    <div class="list" id="events"></div>
+  </section>
+
+  <section class="card span2 demo">
+    <h2>Demo controls</h2>
+    <div class="row">
+      <button onclick="act('/api/demo/wake','Wake')">1 · Wake (PIR)</button>
+      <button onclick="act('/api/demo/label','Label OK')">2 · Simulate label</button>
+      <button onclick="act('/api/demo/label-mismatch','Mismatch')">2b · Wrong address</button>
+      <button onclick="act('/api/demo/drop','Dropped')">3 · Simulate drop</button>
+      <button onclick="act('/api/demo/face-ok','Face OK')">Face unlock</button>
+      <button onclick="act('/api/demo/face-fail','Face fail')">Face fail ×1</button>
+      <button onclick="act('/api/demo/tamper','Tamper')">Tamper</button>
+      <button onclick="act('/api/demo/reset','Reset')">Reset</button>
+    </div>
+    <div class="meta" id="vision" style="margin-top:10px"></div>
+    <div id="spoken"></div>
+  </section>
+</main>
+<dialog id="dlg" onclick="this.close()"><img id="dlgimg" alt=""></dialog>
+<div class="toast" id="toast"></div>
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const ago = (t) => { const s = (Date.now() - new Date(t)) / 1000; return s < 60 ? `${s | 0}s ago` : s < 3600 ? `${(s / 60) | 0}m ago` : new Date(t).toLocaleString(); };
+const img = (u) => u ? `<img src="${esc(u)}" loading="lazy" onclick="zoom('${esc(u)}')">` : '<div class="ph"></div>';
+const ALERTS = ['tamper', 'face_fail', 'lingering'];
+const LABEL = { rider_drop: 'Rider drop', owner_phone_unlock: 'Phone unlock', owner_face_unlock: 'Face unlock', face_fail: 'Face not recognised', tamper: 'Tamper', lingering: 'Lingering' };
+
+function toast(m) { const t = $('toast'); t.textContent = m; t.classList.add('show'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), 1800); }
+function zoom(u) { $('dlgimg').src = u; $('dlg').showModal(); }
+async function act(url, msg, body) {
+  const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body || {}) });
+  const j = await r.json().catch(() => ({}));
+  toast(r.ok ? msg : (j.error || 'Failed'));
+  refresh();
+}
+function upload(input) {
+  const f = input.files[0]; if (!f) return;
+  const rd = new FileReader(); rd.onload = () => act('/api/owner/register-face', 'Owner face registered', { imageBase64: rd.result }); rd.readAsDataURL(f);
+}
+const FACES = {
+  idle: '<circle cx="28" cy="18" r="4"/><circle cx="56" cy="18" r="4"/><path d="M30 40 h24" stroke-width="4"/>',
+  hungry: '<circle cx="28" cy="16" r="5"/><circle cx="56" cy="16" r="5"/><ellipse cx="42" cy="40" rx="16" ry="11" fill="#7f1d1d"/><path d="M40 46 q2 8 4 0" fill="#f472b6" stroke="none"/>',
+  chew: '<path d="M22 18 q6 -6 12 0 M50 18 q6 -6 12 0" stroke-width="3"/><g class="chew"><ellipse cx="42" cy="40" rx="14" ry="9" fill="#7f1d1d"/></g>',
+  happy: '<path d="M22 18 q6 -6 12 0 M50 18 q6 -6 12 0" stroke-width="3"/><path d="M26 34 q16 18 32 0" stroke-width="4"/>',
+  angry: '<path d="M20 8 l14 6 M64 8 l-14 6" stroke-width="3"/><circle cx="28" cy="20" r="4"/><circle cx="56" cy="20" r="4"/><path d="M28 46 q14 -12 28 0" stroke-width="4"/>',
+  love: '<path d="M22 16 a4 4 0 0 1 7 -3 a4 4 0 0 1 7 3 l-7 8z M48 16 a4 4 0 0 1 7 -3 a4 4 0 0 1 7 3 l-7 8z" fill="#f472b6" stroke="none"/><path d="M28 36 q14 14 28 0" stroke-width="4"/>',
+};
+const faceSvg = (f) => `<svg viewBox="0 0 84 56" fill="#fff" stroke="#fff" stroke-linecap="round">${FACES[f] || FACES.idle}</svg>`;
+function pill(el, ok, text) { el.className = 'pill ' + (ok ? 'ok' : 'bad'); el.innerHTML = `<span class="dot"></span>${esc(text)}`; }
+
+let lastKey = '';
+async function refresh() {
+  try {
+    const [st, dl, ev] = await Promise.all(['/api/status', '/api/deliveries', '/api/events'].map((u) => fetch(u).then((r) => r.json())));
+    pill($('dev'), st.deviceOnline, st.deviceOnline ? 'device online' : 'device offline');
+    pill($('agt'), st.agent.running, !st.agent.configured ? 'agent not configured' : st.agent.running ? 'agent live' : 'agent idle');
+    $('state').textContent = st.state;
+    $('state').style.color = { alarm: 'var(--red)', unlocked: 'var(--green)', done: 'var(--green)', mismatch: 'var(--amber)' }[st.state] || '';
+    $('addr').textContent = st.household.address;
+    const ui = st.lastUi || {};
+    $('screen').style.background = ui.color || '#1f2937';
+    $('screen').innerHTML = `${faceSvg(ui.face)}<b>${esc(ui.title || '—')}</b><small>${esc(ui.subtitle || '')}</small>`;
+    const s = st.sensors;
+    $('sensors').innerHTML = s ? [['PIR', s.pir ? 'motion' : 'clear'], ['Light', s.light + '%'], ['Flap', s.flap_open ? 'open' : 'closed'], ['Tilt', (+s.tilt_deg).toFixed(0) + '°'], ['Shakes', s.shake_count], ['Camera', s.camera ? 'ok' : '—']]
+      .map(([k, v]) => `<div class="sensor">${k}<b>${esc(v)}</b></div>`).join('') : `<div class="sensor" style="grid-column:1/-1">Device offline · ${esc(st.deviceUrl)}</div>`;
+    const o = st.household.owners[0];
+    $('face').innerHTML = o ? `${img(o.faceImageUrl).replace('<img', '<img style="width:48px;height:48px;border-radius:50%"')}<div><div class="title">${esc(o.name)}</div><div class="meta">Face registered</div></div>` : '<div class="meta">No owner face registered yet.</div>';
+    $('nparcels').textContent = `${st.parcelsInside} inside`;
+    $('vision').textContent = `Vision: ${st.lastVision || '—'} · face fails ${st.faceFails}/3${st.agent.lastError ? ' · agent error: ' + st.agent.lastError : ''}`;
+    $('spoken').innerHTML = st.spoken.slice(0, 4).map((x) => `<div class="say">🔊 ${esc(x.text)}</div>`).join('');
+
+    const key = JSON.stringify([dl.length, ev.length, dl[0]?.id, ev[0]?.id]);
+    if (key === lastKey) return; lastKey = key;
+    $('deliveries').innerHTML = dl.length ? dl.map((d) => `<div class="item"><div class="thumbs">${img(d.labelPhotoUrl)}${img(d.dropPhotoUrl)}</div><div>
+      <div class="title">${esc(d.recipientName || 'Unknown recipient')} · ${esc(d.courier || '?')}</div>
+      <div class="meta">${esc(d.address || 'no address read')}</div>
+      <div class="meta">${ago(d.timestamp)} · <span style="color:${d.addressMatch ? 'var(--green)' : 'var(--amber)'}">${d.addressMatch ? '✓ address match' : '⚠ address mismatch'}</span>${d.collected ? ' · collected' : ''}</div></div></div>`).join('') : '<div class="empty">No deliveries yet.</div>';
+    const al = ev.filter((e) => ALERTS.includes(e.type));
+    $('alerts').innerHTML = al.length ? al.map((e) => `<div class="item alert"><div class="thumbs">${img(e.photoUrl)}</div><div><div class="title">${LABEL[e.type]}</div><div class="meta">${esc(e.note || '')}</div><div class="meta">${ago(e.timestamp)}</div></div></div>`).join('') : '<div class="empty">All quiet.</div>';
+    $('events').innerHTML = ev.length ? ev.slice(0, 30).map((e) => `<div class="item ${ALERTS.includes(e.type) ? 'alert' : ''}"><div class="thumbs">${img(e.photoUrl)}</div><div><div class="title">${LABEL[e.type] || e.type}</div><div class="meta">${esc(e.note || '')}</div><div class="meta">${ago(e.timestamp)}</div></div></div>`).join('') : '<div class="empty">No events yet.</div>';
+  } catch (e) { pill($('dev'), false, 'server offline'); }
+}
+refresh(); setInterval(refresh, 1000);
+</script>
+</body>
+</html>

@@ -1,0 +1,70 @@
+import { config } from "./config.js";
+
+export type DeviceState = {
+  pir: boolean;
+  light: number;
+  tilt_deg: number;
+  flap_open: boolean;
+  shake: boolean;
+  shake_count: number;
+  buttons?: { left: boolean; right: boolean; ai: boolean };
+  ai_presses?: number;
+  camera?: boolean;
+  interaction?: boolean;
+  uptime_ms?: number;
+};
+
+export type UiCommand = {
+  screen: "idle" | "wake" | "scan" | "confirm" | "mismatch" | "drop" | "done"
+        | "locked" | "unlocked" | "alarm" | "welcome";
+  title: string;
+  subtitle?: string;
+  color?: string;
+  led?: string;
+  brightness?: number;
+  vibrate_ms?: number;
+  face?: "idle" | "hungry" | "chew" | "happy" | "angry" | "love";
+};
+
+const url = (p: string) => `${config.deviceUrl}${p}`;
+
+export async function getState(): Promise<DeviceState> {
+  const r = await fetch(url("/state"), { signal: AbortSignal.timeout(1500) });
+  if (!r.ok) throw new Error(`device /state ${r.status}`);
+  return (await r.json()) as DeviceState;
+}
+
+export async function getJpg(): Promise<Buffer | null> {
+  try {
+    const r = await fetch(url("/jpg"), { signal: AbortSignal.timeout(4000) });
+    if (!r.ok) return null;
+    return Buffer.from(await r.arrayBuffer());
+  } catch {
+    return null;
+  }
+}
+
+export let lastUi: UiCommand | null = null;
+
+export async function postUi(cmd: UiCommand): Promise<void> {
+  lastUi = cmd;
+  try {
+    await fetch(url("/ui"), {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(cmd),
+      signal: AbortSignal.timeout(2000),
+    });
+  } catch (e) {
+    console.warn("[device] /ui failed:", (e as Error).message);
+  }
+}
+
+export async function calibrate(): Promise<boolean> {
+  try {
+    const r = await fetch(url("/calibrate"), { method: "POST", signal: AbortSignal.timeout(2000) });
+    return r.ok;
+  } catch {
+    return false;
+  }
+}
