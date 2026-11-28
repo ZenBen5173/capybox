@@ -11,3 +11,4 @@ assets/faces/capy/preview_*.png
 assets/faces/capy/check.png
 firmware/build_log.txt
 *.traineddata
+demo/

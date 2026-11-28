@@ -1,4 +1,4 @@
-# Parcel Muncher: a smart parcel box for landed homes
+# CapyBox: a hungry smart parcel box for landed homes
 
 **Physical AI Hackathon Malaysia 2026 (Agora × Espressif)** · Track: **Best Innovation**
 
@@ -10,19 +10,21 @@ At Malaysian terrace houses and other landed homes, riders often throw parcels o
 
 ## Solution
 
-A hungry parcel box at the gate, built on **ESP-Mosaico (ESP32-S31)** with the Camera and Interaction modules. It wakes when a rider arrives, reads the delivery label, talks the rider through the drop with an **Agora Conversational AI** voice agent, photographs every delivery, and raises an alarm if someone tampers with it. It talks like it wants to *eat* your parcel ("Nom nom, thanks for feeding me!"), with an animated capybara face.
+CapyBox is a capybara-shaped parcel box at the gate, built on **ESP-Mosaico (ESP32-S31)** with the Camera and Interaction modules. It wakes when a rider arrives, asks if they are delivering, reads the parcel label, talks them through the drop with an **Agora Conversational AI** voice, and photographs every delivery. The box's character, **Parcel Muncher**, talks like it wants to *eat* your parcel ("Nom nom, thanks for feeding me!").
 
-The box design has two openings: a one-way front drop slot for riders, and a locked back door for the owner.
+In the box design, the capybara's mouth is the one-way drop slot and a locked back door is for the owner.
 
 ## How it works
 
-1. **Arrive:** the PIR sensor wakes the screen and LEDs.
-2. **Scan:** the rider holds the label to the camera and presses the button (board button or web "Scan label").
-3. **Check:** on-laptop OCR reads the name, address and courier. A wrong address gets a spoken warning.
-4. **Drop:** the motion sensor (IMU) detects the flap opening and closing.
-5. **Record:** the delivery and its photos appear in the owner web app.
-6. **Collect:** the owner unlocks from the web app, or by face recognition.
-7. **Guard:** shaking the box, repeated face failures or lingering raise an alert with a photo.
+1. **Arrive:** the PIR sensor wakes the screen and LEDs, and the box asks "Are you dropping off a parcel?"
+2. **Answer:** the rider says yes or no, or taps **YES!** / **NO** on the box's touch screen.
+3. **Scan:** the box screen shows the camera live. The label is read continuously, in any direction, until it matches. A clearly different address, read twice, gets a spoken warning and scanning continues.
+4. **Drop:** the IMU detects the flap opening and closing (or the rider taps **DONE**).
+5. **Done:** the box says the delivery is saved, and it appears in the owner web app with photos.
+6. **Collect:** the owner unlocks from the web app. Face unlock is also implemented.
+7. **Guard:** shaking the box or an unrecognised face at the owner check raises an alert with a photo.
+
+**Edge cases handled:** the microphone only listens while the box is asking a question and only short answers count; walking away ends each step after a timeout; an unfinished drop saves no delivery; double taps save one delivery; riders scanning a parcel are never treated as intruders.
 
 ## Architecture
 
@@ -44,12 +46,12 @@ The box design has two openings: a one-way front drop slot for riders, and a loc
 
 ## How Agora is used
 
-The voice agent is the box's interface for both riders and the owner.
+The voice agent is how the box talks to riders and the owner.
 
-- The server starts an **Agora Conversational AI** agent with the official `agora-agents` SDK, using Agora-managed speech-to-text, LLM and text-to-speech.
-- A system prompt gives it the "Parcel Muncher" personality and the delivery rules, so riders can ask it questions out loud and get answers.
-- Every physical event (arrival, label read, wrong address, delivery done, owner return, tamper) makes the agent **speak** through the SDK's `say()`.
-- The `/agent` page joins the same **Agora RTC** channel with the Web SDK.
+- The server starts an **Agora Conversational AI** agent with the official `agora-agents` SDK, using Agora-managed speech-to-text, LLM and text-to-speech, with a playful "Parcel Muncher" voice and personality.
+- Every physical event (arrival, label read, wrong address, flap opened, delivery done, owner return, tamper) makes the agent **speak** through the SDK's `say()`, as lines that room noise cannot interrupt.
+- The rider's spoken **yes / no** comes back from Agora's live transcript and moves the box to the next step.
+- A **hidden voice bridge** (headless Chrome started by the server) joins the **Agora RTC** channel with the Web SDK, listens through the laptop microphone, and streams the agent's voice to the **speaker on the box**. Nothing needs to be opened or clicked.
 
 ## Run it
 
@@ -69,7 +71,7 @@ npm run dev
 ```
 
 - Owner app: `http://localhost:3000`
-- Voice: `http://localhost:3000/agent` (open in Chrome and allow the microphone)
+- Voice: starts by itself in a hidden Chrome (Chrome or Edge must be installed). Set `VOICE_HOST=off` to disable.
 - No board? Run `npm run fake-device` and set `DEVICE_URL=http://localhost:3001`.
 
 **Firmware** (ESP-IDF `master` at commit `7b9cc1ac79f865983f59bb8ff3ff43eb74ff1dbe`)
@@ -85,6 +87,10 @@ idf.py build
 
 Flash with the board in ROM download mode (hold Boot, press Power), using `esptool --no-stub`. The laptop and board must be on a network that lets devices reach each other; guest Wi-Fi often blocks this.
 
+## Concept video
+
+The demo animation shows the intended product, including parts not built yet (motorised mouth, hand-clear check, physical lock, phone push notification).
+
 ## What is mocked for the demo
 
 - **No real lock:** locked/unlocked is shown on the screen and LEDs.
@@ -92,7 +98,8 @@ Flash with the board in ROM download mode (hold Boot, press Power), using `espto
 - **Label:** a printed test label (`docs/demo-label.png`).
 - **Household:** one fixed address and one registered owner face.
 - **Notifications:** the owner web page refreshes itself; no push notifications.
-- **Audio:** the agent speaks through the laptop, not the board's speaker.
+- **Laptop as the brain:** OCR, face matching, the voice bridge and the **microphone** run on a nearby laptop; the board plays the voice on its own speaker.
+- **Mouth:** there is no motorised flap or hand-detection sensor yet; tilting the board stands in for the flap.
 - **Demo controls:** the web app can force each step as a backup.
 
 ## Built with
