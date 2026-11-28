@@ -103,6 +103,12 @@ app.post("/api/demo/reset", wrap(() => boxm.toStandby()));
 // the voice page forwards the agent's audio here, we pass it on to the board speaker
 app.post("/api/speaker", express.raw({ type: "application/octet-stream", limit: "1mb" }), wrap((req) => ({ board: speaker.play(req.body as Buffer) })));
 
+let lastAlive = "";
+app.post("/api/voice-alive", wrap((req) => {
+  voiceHeartbeat();
+  const line = `live=${req.body?.live} ${req.body?.status ?? ""}`;
+  if (line !== lastAlive) console.log("[voice-page]", (lastAlive = line));
+}));
 let lastRelay = "";
 app.post("/api/relay-state", wrap((req) => {
   voiceHeartbeat();

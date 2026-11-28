@@ -79,10 +79,9 @@
   <section class="card">
     <h2>Camera (live)</h2>
     <div style="position:relative">
-      <img id="cam" alt="camera view" style="width:100%;border-radius:12px;background:#000;display:block;aspect-ratio:16/9">
-      <div style="position:absolute;inset:12% 20%;border:3px dashed #22c55e;border-radius:10px;pointer-events:none"></div>
-    </div>
-    <div class="meta" style="margin-top:8px">Fill the green box with the label.</div>
+      <img id="cam" alt="camera view" style="width:100%;border-radius:12px;background:#000;display:block;height:380px;object-fit:contain">
+          </div>
+    <div class="meta" style="margin-top:8px">Hold the label in the middle and fill the picture with it.</div>
     <div class="meta" id="seeing" style="margin-top:4px;font-weight:700"></div>
     <button class="big" style="width:100%;margin-top:10px;background:#2563eb;color:#fff;border-color:#2563eb" onclick="act('/api/scan','Scanning')">📷 Start scanning</button>
   </section>

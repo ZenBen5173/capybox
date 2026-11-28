@@ -81,9 +81,9 @@ export function parseLabel(text: string): LabelResult {
 // Dividing each pixel by its blurred neighbourhood evens that out. Each pass also looks at
 // a different part of the picture, because the label can be anywhere.
 const AREAS = [
-  [0, 0, 0.65, 1], // left
-  [0.35, 0, 0.65, 1], // right
-  [0.18, 0.1, 0.64, 0.8], // centre
+  [0, 0.2, 1, 0.6], // middle (the picture is portrait; the board screen shows this part)
+  [0, 0, 1, 0.65], // top
+  [0, 0.35, 1, 0.65], // bottom
   [0, 0, 1, 1], // everything
 ] as const;
 let pass = 0;

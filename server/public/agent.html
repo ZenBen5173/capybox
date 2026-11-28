@@ -186,8 +186,10 @@ setInterval(async () => {
 
 // start the voice as soon as the page opens (add ?manual to switch this off)
 if (location.search.includes('kiosk')) {
+  const beat = () => fetch('/api/voice-alive', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ live, status: $('status').textContent }) }).catch(() => {});
+  beat(); setInterval(beat, 5000);
   toggle();
-  setInterval(() => { if (!live) location.reload(); }, 20000); // retry by itself if joining failed
+  setInterval(() => { if (!live) location.reload(); }, 40000); // retry by itself if joining failed
 }
 document.addEventListener('click', () => client?.remoteUsers.forEach((u) => u.audioTrack?.play()));
 </script>
