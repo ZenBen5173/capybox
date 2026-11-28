@@ -6,3 +6,8 @@ firmware/build/
 firmware/sdkconfig
 firmware/sdkconfig.old
 firmware/managed_components/
+assets/faces/capy/cut_*.png
+assets/faces/capy/preview_*.png
+assets/faces/capy/check.png
+firmware/build_log.txt
+*.traineddata
