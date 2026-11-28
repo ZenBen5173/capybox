@@ -40,7 +40,13 @@ export async function getState(): Promise<DeviceState> {
 let frame: { at: number; jpeg: Buffer } | null = null;
 let inflight: Promise<Buffer | null> | null = null;
 
+// The presentation page can lend the laptop's camera: while its frames keep arriving they replace the board's.
+let laptop: { at: number; jpeg: Buffer } | null = null;
+export const setLaptopFrame = (jpeg: Buffer) => { laptop = { at: Date.now(), jpeg }; };
+export const usingLaptopCamera = () => !!laptop && Date.now() - laptop.at < 3000;
+
 export function getJpg(): Promise<Buffer | null> {
+  if (usingLaptopCamera()) return Promise.resolve(laptop!.jpeg);
   if (frame && Date.now() - frame.at < 120) return Promise.resolve(frame.jpeg);
   return (inflight ??= fetchJpg()
     .then((jpeg) => { if (jpeg) frame = { at: Date.now(), jpeg }; return jpeg; })

@@ -70,6 +70,14 @@ export function toStandby() {
   ui({ screen: "locked", face: "idle", title: "Zzz... feed me", subtitle: "Parcel Muncher", color: "#334155", led: "off", brightness: 20 });
 }
 
+/** On-screen "someone is here": greets immediately, even right after a reset. */
+export function greetNow() {
+  quietUntil = 0;
+  if (box.state !== "standby") toStandby();
+  quietUntil = 0;
+  wake();
+}
+
 export function wake() {
   if (box.state !== "standby" || Date.now() < quietUntil) return;
   setState("wake");
@@ -243,7 +251,7 @@ export async function alarm(type: "tamper" | "face_fail" | "lingering", note: st
 
 let visionBusy = false;
 async function visionTick() {
-  if (visionBusy || box.state !== "scan" || !box.deviceOnline) return;
+  if (visionBusy || box.state !== "scan" || (!box.deviceOnline && !device.usingLaptopCamera())) return;
   visionBusy = true;
   try {
     const jpeg = await device.getJpg();

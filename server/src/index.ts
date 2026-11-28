@@ -59,6 +59,8 @@ app.get("/api/events", wrap(() => db.events));
 app.post("/api/unlock", wrap(() => boxm.unlock("owner_phone_unlock")));
 app.post("/api/lock", wrap(() => boxm.lock()));
 app.post("/api/scan", wrap(() => boxm.startScan()));
+app.post("/api/greet", wrap(() => boxm.greetNow()));
+app.post("/api/camera-frame", express.raw({ type: "image/jpeg", limit: "3mb" }), wrap((req) => device.setLaptopFrame(req.body as Buffer)));
 // what the rider said, from the voice page transcript (or { answer: "yes" | "no" })
 app.post("/api/rider-answer", wrap((req) => {
   const text = String(req.body?.text ?? req.body?.answer ?? "").toLowerCase();
